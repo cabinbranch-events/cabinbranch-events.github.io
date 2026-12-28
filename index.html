@@ -76,6 +76,7 @@ dl{margin:0}dl div{display:grid;grid-template-columns:84px minmax(0,1fr);gap:12p
 .shot{position:relative;background:#1f1412}.shot img{display:block;width:100%;height:auto;min-height:200px;max-height:min(56vh,520px);object-fit:contain}.shot button{position:absolute;top:calc(50% - 24px);width:48px;height:48px;border:0;border-radius:50%;background:#fff;color:var(--red);font-size:28px;line-height:1}.shot .pv{left:12px}.shot .nx{right:12px}
 .cmt{display:flex;justify-content:space-between;gap:14px;align-items:flex-start;padding:12px 0;border-top:1px solid var(--line)}.cmt p{overflow-wrap:anywhere;white-space:pre-line}.cmt button{flex:none;background:none;border:0;min-height:44px;color:var(--red);text-decoration:underline;text-underline-offset:3px}
 .rev p{margin-top:8px;overflow-wrap:anywhere}.rev .acts{margin-top:10px}
+.lnk{background:none;border:0;padding:0;min-height:44px;color:var(--red);font-weight:600;text-decoration:underline;text-underline-offset:3px}
 .mh{margin:28px 0 10px;font-size:22px}.more{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .more button{display:flex;gap:14px;align-items:center;width:100%;height:100%;padding:0 12px 0 0;border:1px solid var(--line);border-radius:12px;background:#fff;color:inherit;font:inherit;text-align:left;cursor:pointer;overflow:hidden}.more button:hover{border-color:var(--red)}
 .more img{width:92px;height:100%;min-height:84px;object-fit:cover;flex:none}.more b,.more small{display:block}.more b{line-height:1.25}.more small{font-size:15px;color:var(--mute);margin-top:3px}
@@ -160,6 +161,8 @@ const help = CONTACT ? `Email ${esc(CONTACT)}.` : 'Contact the Social Committee.
 const FRIENDLY = {EMAIL_IN_USE: 'That email already has an account. Use “Sign in” instead. Committee members: use your committee site password.',
   ADDRESS_NOT_FOUND: 'We could not find that address on the Cabin Branch list. Check the house number and street name. If it is right, ' + help.replace(/^./, c => c.toLowerCase())};
 
+const RESET = {no: 'That email and address don’t match an account. Use the address you signed up with. Social Committee members reset their password on the committee site.', wait: 'There were too many tries. Please wait an hour and try again.'};
+
 // ---------- data ----------
 const live = () => {
   if (!window.supabase) throw new Error('The site could not load. Check your internet connection and refresh the page.');
@@ -172,6 +175,7 @@ const live = () => {
     me: async () => { const {data:{session}} = await sb.auth.getSession(); if (!session) return null; const m = await call('me'); if (!m) await sb.auth.signOut({scope:'local'}); return m; },
     signIn: async (email, password) => { const {error} = await sb.auth.signInWithPassword({email, password}); if (error) throw new Error(/invalid/i.test(error.message) ? 'Email or password is incorrect.' : error.message); },
     register: (p_email, p_name, p_address, p_password) => call('register', {p_email, p_name, p_address, p_password}),
+    resetPassword: async (p_email, p_address, p_password) => { const r = await call('reset_password', {p_email, p_address, p_password}); if (r !== 'ok') throw new Error(RESET[r] || RESET.no); },
     signOut: () => sb.auth.signOut({scope:'local'}),
     password: async password => { const {error} = await sb.auth.updateUser({password}); if (error) throw error; },
     rsvp: (p_session, p_adults, p_kids) => call('rsvp', {p_session, p_adults, p_kids}),
@@ -436,20 +440,21 @@ dlg.onclick = ev => { if (ev.target === dlg && !dlg.querySelector('form')) dlg.c
 async function busy(btn, box, fn){ btn.disabled = true; say(box, ''); try { await fn(); } catch(e){ if ($(box)) say(box, err(e)); if (btn.isConnected) btn.disabled = false; } }
 
 function authDialog(then, mode = 'new', keep = {}, survey){
-  const {e, s} = then ? find(then) : {};
+  const {e, s} = then ? find(then) : {}, addr = '<label for="ad">Cabin Branch street address</label><input id="ad" autocomplete="street-address" required maxlength="200" placeholder="House number and street">';
   open(`<div class="au"><div class="side"><img src="homes.webp" alt=""><div><h3>Your neighborhood, all year</h3><p>One account for your household to RSVP for events, share photos and give feedback.</p></div></div><div class="form"><img class="lg" src="logo.webp" width="402" height="279" alt="Cabin Branch">
-   <h2 id="dt" style="font-size:32px">${mode === 'new' ? 'Create your account' : 'Sign in'}</h2>${s ? `<p class="muted" style="margin-top:6px">Then you can ${survey ? 'answer the survey about' : 'RSVP for'} ${esc(e.title)} on ${longDay(s.starts_at)}.</p>` : ''}
-   <div class="tabs"><button id="tab-new" data-m="new" aria-pressed="${mode === 'new'}">I’m new here</button><button id="tab-in" data-m="in" aria-pressed="${mode === 'in'}">I have an account</button></div>
+   <h2 id="dt" style="font-size:32px">${mode === 'new' ? 'Create your account' : mode === 'reset' ? 'Reset your password' : 'Sign in'}</h2>${mode === 'reset' ? '<p class="muted" style="margin-top:6px">Enter the email and home address on your account, then choose a new password.</p>' : ''}${s ? `<p class="muted" style="margin-top:6px">Then you can ${survey ? 'answer the survey about' : 'RSVP for'} ${esc(e.title)} on ${longDay(s.starts_at)}.</p>` : ''}
+   ${mode === 'reset' ? '' : `<div class="tabs"><button id="tab-new" data-m="new" aria-pressed="${mode === 'new'}">I’m new here</button><button id="tab-in" data-m="in" aria-pressed="${mode === 'in'}">I have an account</button></div>`}
    <form id="af">${mode === 'new' ? `<label for="nm">Full name</label><input id="nm" autocomplete="name" required maxlength="100">
-    <label for="ad">Cabin Branch street address</label><input id="ad" autocomplete="street-address" required maxlength="200" placeholder="House number and street">` : ''}
-    <label for="em">Email</label><input id="em" type="email" autocomplete="email" required value="${esc(keep.em)}">
-    <label for="pw">Password${mode === 'new' ? ' (8 or more characters)' : ''}</label><input id="pw" type="password" ${mode === 'new' ? 'minlength="8" autocomplete="new-password"' : 'autocomplete="current-password"'} required>
-    <div id="am" aria-live="polite"></div><div class="acts"><button class="btn" id="go">${mode === 'new' ? 'Create account' : 'Sign in'}</button><button type="button" class="btn ghost" data-close>Not now</button></div>
-    <p class="muted" style="margin-top:14px">${mode === 'new' ? 'One account per household is enough. Social Committee members can sign in with their committee password.' : `Forgot your password? ${help} They can give you a temporary one.`}</p></form></div></div>`, 'auth');
+    ${addr}` : ''}
+    <label for="em">Email</label><input id="em" type="email" autocomplete="email" required value="${esc(keep.em)}">${mode === 'reset' ? addr : ''}
+    <label for="pw">${mode === 'reset' ? 'New password' : 'Password'}${mode === 'in' ? '' : ' (8 or more characters)'}</label><input id="pw" type="password" ${mode !== 'in' ? 'minlength="8" autocomplete="new-password"' : 'autocomplete="current-password"'} required>
+    <div id="am" aria-live="polite"></div><div class="acts"><button class="btn" id="go">${mode === 'new' ? 'Create account' : mode === 'reset' ? 'Save and sign in' : 'Sign in'}</button>${mode === 'reset' ? '<button type="button" class="btn ghost" data-m="in">Back</button>' : '<button type="button" class="btn ghost" data-close>Not now</button>'}</div>
+    ${mode === 'new' ? '<p class="muted" style="margin-top:14px">One account per household is enough. Social Committee members can sign in with their committee password.</p>' : mode === 'in' ? '<p style="margin-top:14px"><button type="button" class="lnk" id="forgot" data-m="reset">Forgot your password?</button></p>' : '<p class="muted" style="margin-top:14px">This signs you out on your other devices.</p>'}</form></div></div>`, 'auth');
   dlg.querySelectorAll('[data-m]').forEach(b => b.onclick = () => authDialog(then, b.dataset.m, {em: $('#em').value}, survey));
   $('#af').onsubmit = ev => { ev.preventDefault(); busy($('#go'), '#am', async () => {
     const em = $('#em').value.trim().toLowerCase(), pw = $('#pw').value;
     if (mode === 'new') await api.register(em, $('#nm').value, $('#ad').value, pw);
+    if (mode === 'reset') await api.resetPassword(em, $('#ad').value, pw);
     await api.signIn(em, pw); await refresh(); dlg.close();
     if (then && me) (survey ? surveyDialog : rsvpDialog)(then);
   }); };

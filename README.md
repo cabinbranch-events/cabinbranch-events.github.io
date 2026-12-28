@@ -14,3 +14,4 @@ Organizer access follows the committee site's admin setting. The site sends no e
 - `homes.webp`: photo on the sign-in window, the people-free top of a cleanup-day photo on cabinbranchhoa.com.
 - `db/03_surveys.sql`: the survey after each event date. Apply it to the database before deploying the page that uses it.
 - `db/04_gallery.sql`: the resident photo gallery (tables, functions, private `portal-photos` file bucket and its access rules). `portal_gallery_public()` in it is the switch between "anyone with the link sees approved photos" (now) and "residents only". Apply before deploying.
+- `db/05_password_reset.sql`: residents reset a forgotten password with their email and home address (5 tries an hour per email; committee logins are left out). Swap it for an emailed link once the committee has an email address.

@@ -23,6 +23,7 @@ window.PORTAL_PREVIEW = {
   me: async () => me && copy({...me, organizer:true, rsvps:Object.entries(going).flatMap(([session_id, l]) => l.filter(r => r.email === me.email).map(r => ({session_id, adults:r.adults, kids:r.kids})))}),
   register: async (email, full_name, address) => { if (!/^\\d+\\s+\\S*[a-z]/i.test(address.trim())) fail('Please enter your street address, starting with the house number.'); if (users.some(u => u.email === email)) fail('EMAIL_IN_USE'); users.push({email, full_name, address}); },
   signIn: async email => { me = users.find(u => u.email === email) || fail('In this preview, use “I’m new here” first. Any details work.'); },
+  resetPassword: async (email, address) => { if (!users.some(u => u.email === email && u.address.trim().toLowerCase() === address.trim().toLowerCase())) fail('That email and address don’t match an account.'); },
   signOut: async () => { me = null; }, password: async () => {},
   rsvp: async (i, adults, kids) => { const l = (going[i] ||= []), s = ses(i), o = l.find(r => r.email === me.email); if (s.capacity && used(i) - (o ? o.adults + o.kids : 0) + adults + kids > s.capacity) fail('Not enough spots left.'); if (o) Object.assign(o, {adults, kids}); else l.push({name:me.full_name, address:me.address, email:me.email, adults, kids}); },
   cancel: async i => { going[i] = going[i].filter(r => r.email !== me.email); },
