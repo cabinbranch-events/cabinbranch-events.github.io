@@ -260,10 +260,11 @@ const signInThen = fn => { authDialog(null, 'in'); after = fn; };
 dlg.addEventListener('close', () => { after = null; });
 const saleKit = () => ({$, main, dlg, esc, f, api, open, busy, say, sure, shrink, help, err, pic, signInThen, go:goSale, reload:async () => { await loadSale(); }, me:() => me, sale:() => sale, event:() => events.find(isSale)});
 let saleFiles;
+const SALE_VERSION = '2026-12-28b';   // change this whenever a file in yard-sale/ changes, so browsers don't keep using their saved copy
 function loadSaleFiles(){
   if (window.YardSale) return Promise.resolve();
-  const css = n => { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'yard-sale/' + n; document.head.append(l); };
-  const js = n => new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'yard-sale/' + n; s.onload = ok; s.onerror = () => no(new Error('The yard sale page could not load. Check your internet connection and refresh the page.')); document.head.append(s); });
+  const css = n => { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = `yard-sale/${n}?v=${SALE_VERSION}`; document.head.append(l); };
+  const js = n => new Promise((ok, no) => { const s = document.createElement('script'); s.src = `yard-sale/${n}?v=${SALE_VERSION}`; s.onload = ok; s.onerror = () => no(new Error('The yard sale page could not load. Check your internet connection and refresh the page.')); document.head.append(s); });
   css('leaflet.css'); css('sale.css');
   return Promise.all([js('leaflet.js'), js('map-data.js')]).then(() => js('sale.js'));
 }
