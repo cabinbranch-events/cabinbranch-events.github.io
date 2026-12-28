@@ -170,6 +170,14 @@ const live = () => {
   const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {auth: {storageKey: 'cb-events-auth'}});
   const call = async (n, a) => { const {data, error} = await sb.rpc('portal_' + n, a); if (error) throw error; return data; };
   const bucket = sb.storage.from('portal-photos'), wipe = p => bucket.remove([p.path + '.jpg', p.path + '-s.jpg']);   // the record is already closed, so a failed wipe never shows the photo again
+  const saleBucket = sb.storage.from('portal-sale-photos'), wipeSale = p => saleBucket.remove([p.path + '.jpg', p.path + '-s.jpg']);
+  const signed = async (b, names) => { if (!names.length) return {}; const {data, error} = await b.createSignedUrls(names, 7200); if (error) throw error; return Object.fromEntries(data.filter(x => x.signedUrl).map(x => [x.path, x.signedUrl])); };
+  const upload = async (b, big, small) => {
+    const {data:{session}} = await sb.auth.getSession(); if (!session) throw new Error('Please sign in again to share photos.');
+    const path = `${session.user.id}/${crypto.randomUUID()}`;
+    for (const [n, x] of [['.jpg', big], ['-s.jpg', small]]) { const {error} = await b.upload(path + n, x, {contentType:'image/jpeg', cacheControl:'31536000'}); if (error) throw new Error('A photo did not upload. Please try again.'); }
+    return path;
+  };
   return {
     list: () => call('list'),
     me: async () => { const {data:{session}} = await sb.auth.getSession(); if (!session) return null; const m = await call('me'); if (!m) await sb.auth.signOut({scope:'local'}); return m; },
@@ -190,21 +198,26 @@ const live = () => {
     saveEvent: p => call('admin_save_event', {p}),
     saveSession: p => call('admin_save_session', {p}),
     gallery: () => call('gallery'),
-    photoUrls: async names => { if (!names.length) return {}; const {data, error} = await bucket.createSignedUrls(names, 7200); if (error) throw error; return Object.fromEntries(data.filter(x => x.signedUrl).map(x => [x.path, x.signedUrl])); },
+    photoUrls: names => signed(bucket, names),
     addPhoto: async (big, small, p) => {
-      const {data:{session}} = await sb.auth.getSession(); if (!session) throw new Error('Please sign in again to share photos.');
-      const path = `${session.user.id}/${crypto.randomUUID()}`;
-      for (const [n, b] of [['.jpg', big], ['-s.jpg', small]]) { const {error} = await bucket.upload(path + n, b, {contentType:'image/jpeg', cacheControl:'31536000'}); if (error) throw new Error('A photo did not upload. Please try again.'); }
+      const path = await upload(bucket, big, small);
       return call('photo_add', {p:{...p, path}});
     },
     like: (p_photo, p_on) => call('photo_like', {p_photo, p_on}),
     comment: (p_photo, p_body) => call('photo_comment', {p_photo, p_body}),
     hideComment: p_comment => call('comment_hide', {p_comment}),
     removePhoto: async p => { await call('photo_remove', {p_photo:p.id}); await wipe(p); },
+    // yard sale
+    sale: () => call('sale'), saleList: () => call('sale_list'), saleSave: p => call('sale_save', {p}), pickupSave: p => call('sale_pickup_save', {p}), pickupCancel: () => call('sale_pickup_cancel'),
+    saleCancel: async () => { for (const path of await call('sale_cancel')) await wipeSale({path}); },
+    salePhotoUrls: names => signed(saleBucket, names),
+    salePhotoAdd: async (big, small) => { const path = await upload(saleBucket, big, small); return call('sale_photo_add', {p_path:path}); },
+    salePhotoRemove: async p => { await call('sale_photo_remove', {p_photo:p.id}); await wipeSale(p); },
+    adminSale: () => call('admin_sale'), adminSaleSet: p => call('admin_sale_set', {p}), adminSaleHide: (p_seller, p_hidden) => call('admin_sale_hide', {p_seller, p_hidden}), adminPickedUp: (p_pickup, p_done) => call('admin_sale_picked_up', {p_pickup, p_done}),
     reviewPhoto: async (p, p_ok) => { await call('admin_photo', {p_photo:p.id, p_ok}); if (!p_ok) await wipe(p); },
   };
 };
-let api, events = [], me = null, answers = [], view = 'events', filter = 'all', at = 0, month = '', orgTab = 'events', photos = [], locked = true, urls = {}, shownPhotos = 24;
+let api, events = [], me = null, answers = [], view = 'events', filter = 'all', at = 0, month = '', orgTab = 'events', photos = [], locked = true, urls = {}, shownPhotos = 24, sale = null, saleSub = '', after = null;
 const err = e => FRIENDLY[e?.message] || e?.message || 'Something went wrong. Please try again.';
 const find = id => { for (const e of events) for (const s of e.sessions) if (s.id === id) return {e, s}; return {}; };
 const mine = id => me?.rsvps.find(r => r.session_id === id);
@@ -215,23 +228,50 @@ const surveyable = () => events.filter(e => e.published).flatMap(e => e.sessions
 const answered = id => answers.find(a => a.session_id === id);
 const inFilter = (e, s) => filter === 'all' || e.groups.includes('everyone') || (s && e.groups.length > 1 ? filter === (s.adults_only ? 'adults' : 'families') : e.groups.includes(filter));
 
-async function refresh(){ [events, me] = await Promise.all([api.list(), api.me()]); answers = me ? await api.mySurveys() : []; await loadPhotos(); draw(); }
+async function refresh(){ [events, me] = await Promise.all([api.list(), api.me()]); answers = me ? await api.mySurveys() : []; await Promise.all([loadPhotos(), loadSale()]); draw(); }
 // the gallery must never keep the events from showing
 async function loadPhotos(){ try { const g = await api.gallery(); photos = g.photos; locked = g.locked; const need = photos.map(p => p.path + '-s.jpg').filter(n => !urls[n]); if (need.length) Object.assign(urls, await api.photoUrls(need)); } catch { photos = []; locked = !me; } }
+async function loadSale(){ try { sale = await api.sale(); } catch { sale = null; } }   // nor may the yard sale
 async function boot(){
-  try { api = window.PORTAL_PREVIEW || live(); await refresh(); }
+  try { api = window.PORTAL_PREVIEW || live(); await refresh(); fromLink(); }
   catch(e){ main.innerHTML = `<div class="band"><div class="in"><p class="msg err">The events could not load. ${esc(err(e))}</p><div class="acts"><button class="btn" id="again">Try again</button></div></div></div>`; $('#again').onclick = boot; }
 }
 
 // ---------- pages ----------
 function draw(){
-  if (view === 'org' && !me?.organizer || view === 'mine' && !me) view = 'events';
+  if (view === 'org' && !me?.organizer || view === 'mine' && !me || view === 'sale' && !sale) view = 'events';
+  window.YardSale?.stop();
   const waiting = me?.organizer ? photos.filter(p => p.status === 'waiting').length : 0;
-  const tabs = [['events','Events'], ['gallery','Gallery'], ...(me ? [['mine','My RSVPs']] : []), ['surveys','Surveys'], ...(me?.organizer ? [['org','Organizer' + (waiting ? ` (${waiting})` : '')]] : []), ['account', me ? 'Account' : 'Sign in']];
+  const tabs = [['events','Events'], ...(sale ? [['sale','Yard sale']] : []), ['gallery','Gallery'], ...(me ? [['mine','My RSVPs']] : []), ['surveys','Surveys'], ...(me?.organizer ? [['org','Organizer' + (waiting ? ` (${waiting})` : '')]] : []), ['account', me ? 'Account' : 'Sign in']];
   $('#nav').innerHTML = tabs.map(([k,l]) => `<button id="nav-${k}" data-view="${k}" aria-current="${k === view}">${l}</button>`).join('');
-  ({events: eventsPage, gallery: galleryPage, mine: minePage, surveys: surveysPage, org: orgPage, account: accountPage})[view]();
+  ({events: eventsPage, sale: salePage, gallery: galleryPage, mine: minePage, surveys: surveysPage, org: orgPage, account: accountPage})[view]();
 }
-$('#nav').onclick = ev => { const v = ev.target.dataset.view; if (!v) return; if (v === 'account' && !me) return authDialog(); view = v; draw(); scrollTo(0,0); };
+$('#nav').onclick = ev => { const v = ev.target.dataset.view; if (!v) return; if (v === 'account' && !me) return authDialog(); view = v; saleSub = ''; address(); draw(); scrollTo(0,0); };
+
+// ---------- yard sale (its own files, fetched only when needed) ----------
+const isSale = e => sale && e.id === sale.event_id;
+const address = () => { try { history.replaceState(null, '', view === 'sale' ? '#yard-sale' + (saleSub ? '/' + saleSub : '') : location.pathname + location.search); } catch {} };
+function goSale(sub = ''){ view = 'sale'; saleSub = sub; address(); draw(); if (!['what-we-take','map'].includes(sub)) scrollTo(0, 0); }
+// links in emails: #yard-sale, #yard-sale/sell, /donate, /cancel, /cancel-pickup, /what-we-take, /map
+function fromLink(){ const m = /^#yard-sale(?:\/([a-z-]*))?$/.exec(location.hash); if (m && sale) goSale(m[1] || ''); }
+addEventListener('hashchange', fromLink);
+const signInThen = fn => { authDialog(null, 'in'); after = fn; };
+dlg.addEventListener('close', () => { after = null; });
+const saleKit = () => ({$, main, dlg, esc, f, api, open, busy, say, sure, shrink, help, err, pic, signInThen, go:goSale, reload:async () => { await loadSale(); }, me:() => me, sale:() => sale, event:() => events.find(isSale)});
+let saleFiles;
+function loadSaleFiles(){
+  if (window.YardSale) return Promise.resolve();
+  const css = n => { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'yard-sale/' + n; document.head.append(l); };
+  const js = n => new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'yard-sale/' + n; s.onload = ok; s.onerror = () => no(new Error('The yard sale page could not load. Check your internet connection and refresh the page.')); document.head.append(s); });
+  css('leaflet.css'); css('sale.css');
+  return Promise.all([js('leaflet.js'), js('map-data.js')]).then(() => js('sale.js'));
+}
+async function saleScreen(box, ready){
+  if (!window.YardSale) box.innerHTML = '<p class="band">Loading…</p>';
+  try { await (saleFiles ||= loadSaleFiles()); } catch(e){ saleFiles = null; box.innerHTML = `<p class="band"><span class="msg err" style="display:block">${esc(err(e))}</span></p>`; return; }
+  if (box.isConnected) ready();
+}
+const salePage = () => saleScreen(main, () => { if (view === 'sale') YardSale.page(saleKit(), saleSub); });
 
 function dateRow(e, s, named){
   const r = mine(s.id), left = s.spots_left, taken = s.capacity ? s.capacity - left : 0;
@@ -304,7 +344,7 @@ function eventCard(e, i){
   const l = coming(e), going = l.filter(s => mine(s.id)).length, big = !i;
   return `<article class="card ${big ? 'big' : ''}"><div class="cp">${pic(e)}</div><div class="cb"><h3>${esc(e.title).replace(/\S+-\S+/g, '<span style="white-space:nowrap">$&</span>')}</h3><p class="cw">${esc(daysOf(e))}</p><p>${l.length ? (l.every(s => times(s) === times(l[0])) ? cap(times(l[0])) : 'Times are different for each date') : ''}${big ? `<br>${esc(e.location || 'Location to be announced')}` : ''}</p>
    ${e.tentative ? '<p class="muted">Planned date, may change</p>' : ''}${going ? `<p class="going">You’re going${l.length > 1 ? ` to ${going} date${going > 1 ? 's' : ''}` : ''}</p>` : ''}
-   <button class="btn ${canRsvp(e) ? '' : 'ghost'}" id="open-${e.id}" data-open="${e.id}">${canRsvp(e) ? big ? 'Pick your dates and RSVP' : 'RSVP' : 'See details'}</button></div></article>`;
+   <button class="btn ${canRsvp(e) || isSale(e) ? '' : 'ghost'}" id="open-${e.id}" ${isSale(e) ? 'data-sale=""' : `data-open="${e.id}"`}>${isSale(e) ? 'Sell, donate or shop' : canRsvp(e) ? big ? 'Pick your dates and RSVP' : 'RSVP' : 'See details'}</button></div></article>`;
 }
 const PER_PAGE = 5;
 function eventsPage(){
@@ -326,8 +366,9 @@ function eventDetails(id){
   open(`<div class="epic">${pic(e)}</div><div class="ebody"><h2 id="dt">${esc(e.title)}</h2><p style="margin-top:8px">${esc(e.summary)}</p><dl style="margin-top:16px"><div><dt>When</dt><dd>${esc(e.when_text || 'Date to be announced')}</dd></div><div><dt>Where</dt><dd>${esc(e.location || 'To be announced')}</dd></div><div><dt>For</dt><dd>${e.groups.map(g => GROUPS[g]).filter(Boolean).join(', ')}</dd></div></dl>
    ${e.tentative ? '<p class="muted" style="margin-top:8px">This is the planned date and may change.</p>' : ''}${l.some(s => s.rsvp_open || s.cancelled || mine(s.id)) ? `<h3 style="margin:22px 0 6px">Choose a date</h3><ul class="dates">${l.map(s => dateRow(e, s)).join('')}</ul>` : ''}
    ${more.length ? `<h3 class="mh">More upcoming events</h3><ul class="more">${more.map(x => `<li><button type="button" data-more="${x.id}">${pic(x)}<span><b>${esc(x.title)}</b><small>${esc(daysOf(x))}</small></span></button></li>`).join('')}</ul>` : ''}
-   <div class="acts"><button class="btn ghost" data-close>Close</button></div></div>`, 'wide evd');
+   <div class="acts">${isSale(e) ? '<button class="btn" id="d-sale">Sell, donate or shop</button>' : ''}<button class="btn ghost" data-close>Close</button></div></div>`, 'wide evd');
   dlg.scrollTop = 0;
+  if ($('#d-sale')) $('#d-sale').onclick = () => { dlg.close(); goSale(); };
   dlg.querySelectorAll('[data-more]').forEach(b => b.onclick = () => eventDetails(b.dataset.more));
   dlg.querySelectorAll('[data-rsvp]').forEach(b => b.onclick = () => rsvpDialog(b.dataset.rsvp));
 }
@@ -350,7 +391,8 @@ function infoDialog(id){
   const {e, s} = find(id), r = mine(id), can = s.rsvp_open && !s.cancelled && !past(s);
   open(`<h2 id="dt" style="font-size:30px">${esc(e.title)}</h2><p style="margin-top:10px"><b>${longDay(s.starts_at)}, ${times(s)}</b>${s.label ? '<br>' + esc(s.label) : ''}<br>${esc(e.location || 'Location to be announced')}</p>${s.cancelled ? '<p class="msg err">This date is cancelled.</p>' : ''}${r ? `<p class="going" style="margin-top:8px">You’re going: ${people(r)}</p>` : ''}
    <p style="margin-top:12px">${esc(e.summary)}</p>${e.tentative ? '<p class="muted" style="margin-top:8px">This is the planned date and may change.</p>' : ''}${e.sessions.length > 1 || /rain/i.test(e.when_text) ? `<p class="muted" style="margin-top:8px">Full schedule: ${esc(e.when_text)}</p>` : ''}
-   <div class="acts">${can ? `<button class="btn" id="i-go" ${!r && s.spots_left === 0 ? 'disabled' : ''}>${r ? 'Change or cancel' : s.spots_left === 0 ? 'Full' : 'RSVP'}</button>` : ''}<button class="btn ghost" data-close>Close</button></div>`);
+   <div class="acts">${can ? `<button class="btn" id="i-go" ${!r && s.spots_left === 0 ? 'disabled' : ''}>${r ? 'Change or cancel' : s.spots_left === 0 ? 'Full' : 'RSVP'}</button>` : ''}${isSale(e) ? '<button class="btn" id="d-sale">Sell, donate or shop</button>' : ''}<button class="btn ghost" data-close>Close</button></div>`);
+  if ($('#d-sale')) $('#d-sale').onclick = () => { dlg.close(); goSale(); };
   if (can) $('#i-go').onclick = () => rsvpDialog(id);
 }
 function minePage(){
@@ -366,7 +408,7 @@ function accountPage(){
    <form id="pf"><label for="np">New password (8 or more characters)</label><input id="np" type="password" minlength="8" autocomplete="new-password" required><div id="pm" aria-live="polite"></div>
    <div class="acts"><button class="btn">Change password</button><button type="button" class="btn ghost" id="so">Sign out</button></div></form></div></section>`;
   $('#pf').onsubmit = async ev => { ev.preventDefault(); try { await api.password($('#np').value); $('#np').value = ''; say('#pm', 'Password changed.', 1); } catch(e){ say('#pm', err(e)); } };
-  $('#so').onclick = async () => { await api.signOut(); view = 'events'; refresh(); };
+  $('#so').onclick = async () => { await api.signOut(); view = 'events'; address(); refresh(); };
 }
 const say = (sel, t, ok) => { $(sel).innerHTML = t ? `<p class="msg ${ok ? '' : 'err'}">${esc(t)}</p>` : ''; };
 
@@ -455,7 +497,8 @@ function authDialog(then, mode = 'new', keep = {}, survey){
     const em = $('#em').value.trim().toLowerCase(), pw = $('#pw').value;
     if (mode === 'new') await api.register(em, $('#nm').value, $('#ad').value, pw);
     if (mode === 'reset') await api.resetPassword(em, $('#ad').value, pw);
-    await api.signIn(em, pw); await refresh(); dlg.close();
+    const next = after; await api.signIn(em, pw); await refresh(); dlg.close();
+    if (next && me) return next();
     if (then && me) (survey ? surveyDialog : rsvpDialog)(then);
   }); };
 }
@@ -490,9 +533,10 @@ function bindCal(e, s){ if ($('#ics')) $('#ics').onclick = ev => { ev.preventDef
 // ---------- organizer ----------
 function orgPage(){
   main.innerHTML = `<section class="band"><div class="in"><h2>Organizer</h2><p class="muted" style="margin-top:6px">Only you can see this page.</p>
-   <div class="chips">${[['events','Events and sign-ups'],['photos',`Photos${photos.some(p => p.status === 'waiting') ? ` (${photos.filter(p => p.status === 'waiting').length} to approve)` : ''}`],['people','Residents']].map(([k,l]) => `<button id="org-${k}" data-org="${k}" aria-pressed="${k === orgTab}">${l}</button>`).join('')}</div><div id="ob"></div></div></section>`;
+   <div class="chips">${[['events','Events and sign-ups'],['photos',`Photos${photos.some(p => p.status === 'waiting') ? ` (${photos.filter(p => p.status === 'waiting').length} to approve)` : ''}`],...(sale ? [['sale','Yard sale']] : []),['people','Residents']].map(([k,l]) => `<button id="org-${k}" data-org="${k}" aria-pressed="${k === orgTab}">${l}</button>`).join('')}</div><div id="ob"></div></div></section>`;
   if (orgTab === 'people') return peopleTab();
   if (orgTab === 'photos') return photosTab();
+  if (orgTab === 'sale' && sale) return saleScreen($('#ob'), () => { if (view === 'org' && orgTab === 'sale') YardSale.organizer(saleKit()); });
   $('#ob').innerHTML = `<div class="acts"><button class="btn" id="newev">Add an event</button></div>${events.map(e => `<article class="ev" style="border-top:1px solid var(--line);padding-top:16px;margin-top:16px"><h3>${esc(e.title)}</h3><p class="when">${esc(e.when_text)}</p>
     <span class="tag ${e.published ? '' : 'hid'}">${e.published ? 'Residents can see this' : 'Hidden from residents'}</span>
     ${e.sessions.length ? `<ul class="dates">${e.sessions.map(s => `<li><div class="day"><small>${f(s.starts_at,{month:'short'})}</small>${f(s.starts_at,{day:'numeric'})}</div><div class="what"><b>${esc(s.label || f(s.starts_at,{weekday:'long'}))}</b><span>${times(s)}. ${s.cancelled ? 'Cancelled' : s.rsvp_open ? 'RSVP open' : 'RSVP not open'}${s.capacity ? `. ${s.capacity - s.spots_left} of ${s.capacity} taken` : ''}</span></div><div class="do acts" style="margin:0">${ended(s) ? `<button class="btn" data-res="${s.id}">Survey answers</button>` : ''}<button class="btn ${ended(s) ? 'ghost' : ''}" data-who="${s.id}">Who’s coming</button><button class="btn ghost" data-date="${s.id}">Edit date</button></div></li>`).join('')}</ul>` : ''}
@@ -541,6 +585,7 @@ main.onclick = async ev => {
   else if (d.res) resultsDialog(d.res);
   else if (d.info) infoDialog(d.info);
   else if (d.open) eventDetails(d.open);
+  else if ('sale' in d) goSale();
   else if (d.page) { at = Math.max(0, at + d.page * PER_PAGE); keep('#' + b.id); if ($('#all').getBoundingClientRect().top < 0) $('#all').scrollIntoView(); if (document.activeElement === document.body) $('.pager button:enabled')?.focus({preventScroll:true}); }
   else if (d.month) { month = addMonth(month, +d.month); keep('#' + b.id); }
   else if (d.goto) { month = d.goto; keep('#m-next'); }

@@ -1,6 +1,7 @@
 // Builds a stand-alone preview with example data that saves nothing: node build_preview.js out.html
 const fs = require('fs'), seed = fs.readFileSync(__dirname + '/db/seed.json', 'utf8');
 const uri = n => `data:image/${n.endsWith('svg') ? 'svg+xml' : 'webp'};base64,` + fs.readFileSync(`${__dirname}/${n}`, 'base64');
+const yard = n => fs.readFileSync(`${__dirname}/yard-sale/${n}`, 'utf8');
 const mock = `<script>{
 const seed = ${seed.replace(/</g, '\\u003c')};
 const east = t => { const d = t.replace(' ', 'T'), g = new Date(d + ':00Z'), o = new Date(g.toLocaleString('en-US',{timeZone:'America/New_York'})) - new Date(g.toLocaleString('en-US',{timeZone:'UTC'})); return new Date(g - o).toISOString(); };
@@ -18,6 +19,13 @@ const names = [['Sample Neighbor One','101 Example Street',2,0],['Sample Neighbo
 evs[0].sessions.forEach((s,i) => going[s.id] = names.slice(0, 3 - i % 3).map(([name,address,adults]) => ({name, address, email:'sample@example.com', adults, kids:s.adults_only ? 0 : 2})));
 const used = i => (going[i] || []).reduce((t,r) => t + r.adults + r.kids, 0), fail = m => { throw new Error(m); };
 const copy = v => JSON.parse(JSON.stringify(v));
+// yard sale: pretend homes on real streets, with the map already showing, so every part can be tried
+const sale = {event_id:evs.find(e => e.slug === 'spring-yard-sale').id, sale_date:'2027-05-01', rain_date:'2027-05-02', opens:'08:00', closes:'14:00', deadline:'2027-04-29', seller_pickup_until:'15:30', charity:'the Salvation Army', note:'', pickup_max:null, visible:true, signup_open:true, map_open:true, moved:false};
+const K = ['Baby gear and maternity items','Kids’ clothing','Toys and games','Books','Furniture','Home decor and kitchenware','Electronics','Tools and garden','Sports and outdoor equipment','Plants','Free items'];
+const goods = [['stroller','crib'],['LEGO','puzzles'],['bike','helmet rack'],['patio set'],['drill','ladder'],['lamps','dishes'],['board games'],['bookshelf']];
+const homes = Object.entries(window.CB_MAP.homes).filter(([s, h]) => !/Alley/.test(s) && h.length > 45), sellers = Array.from({length:22}, (_, i) => { const [s, h] = homes[i * 7 % homes.length], j = i * 5 % (h.length / 3) * 3, [a, b] = window.CB_MAP.origin; return {id:'h' + i, owner:'sample' + i, full_name:'Sample Seller ' + (i + 1), phone:'301-555-01' + String(i).padStart(2, '0'), contact:['text','call','email'][i % 3], email:'sample@example.com', address:h[j] + ' ' + s, lat:a + h[j + 2] * 1e-5, lng:b + h[j + 1] * 1e-5, place:['front','driveway','rear'][i % 3], directions:i % 3 === 2 ? 'Sample directions: enter from the alley' : '', opens:i % 4 ? '08:00' : '09:00', closes:i % 5 ? '14:00' : '12:00', rain_ok:i % 6 > 0, categories:K.filter((_, k) => (k + i) % 4 === 0), keywords:goods[i % 8], featured:i % 3 ? [] : ['Sample item: solid wood dresser'], notes:i % 4 ? '' : 'Sample note: everything half price after noon.', donate_maybe:!(i % 2), status:'on', photos:i % 5 ? [] : [{id:'sp' + i, path:'spring-yard-sale'}]}; });
+const pickups = [{id:'k1', owner:'x', full_name:'Sample Neighbor', phone:'301-555-0190', email:'sample@example.com', address:'101 Example Street', notes:'Sample: two bags of clothes', selling:false, picked_up:false}];
+const saleState = () => { const mine = me && sellers.find(x => x.owner === me.email), k = me && pickups.find(k => k.owner === me.email); return copy({...sale, day:sale.moved ? sale.rain_date : sale.sale_date, over:false, can_sign_up:sale.signup_open, map_public:sale.map_open, homes:sellers.filter(x => x.status === 'on').length, pickup_block:sale.signup_open ? '' : 'closed', mine:mine || null, pickup:k || null}); };
 window.PORTAL_PREVIEW = {
   list: async () => copy(evs.map(e => ({...e, sessions:e.sessions.map(s => ({...s, spots_left:s.capacity ? Math.max(0, s.capacity - used(s.id)) : null})).sort((a,b) => a.starts_at < b.starts_at ? -1 : 1)})).sort((a,b) => a.sort_date < b.sort_date ? -1 : 1)),
   me: async () => me && copy({...me, organizer:true, rsvps:Object.entries(going).flatMap(([session_id, l]) => l.filter(r => r.email === me.email).map(r => ({session_id, adults:r.adults, kids:r.kids})))}),
@@ -37,15 +45,22 @@ window.PORTAL_PREVIEW = {
   comment: async (i, body) => { pics.find(p => p.id === i).comments.push({id:id('c'), by:short(me.full_name), owner:me.email, body, created_at:new Date().toISOString()}); },
   hideComment: async i => { pics.forEach(p => p.comments = p.comments.filter(c => c.id !== i)); },
   removePhoto: async p => { pics.find(x => x.id === p.id).status = 'removed'; }, reviewPhoto: async (p, ok) => { pics.find(x => x.id === p.id).status = ok ? 'approved' : 'declined'; },
+  sale: async () => saleState(), saleList: async () => copy(sellers.filter(x => x.status === 'on' && (x.rain_ok || !sale.moved)).map(({id, address, lat, lng, place, directions, opens, closes, categories, keywords, featured, notes, photos}) => ({id, address:address.split(',')[0], lat, lng, place, directions, opens, closes, categories, keywords, featured, notes, photos:photos.map(p => p.path)}))),
+  saleSave: async p => { let x = sellers.find(x => x.owner === me.email); if (!x) sellers.push(x = {id:id('h'), owner:me.email, photos:[]}); Object.assign(x, p, {address:me.address, email:me.email, status:'on', keywords:p.keywords, featured:p.featured.filter(Boolean)}); },
+  saleCancel: async () => { sellers.splice(sellers.findIndex(x => x.owner === me.email), 1); }, salePhotoUrls: async names => Object.fromEntries(names.map(n => [n, files[n.replace(/(-s)?\.jpg$/, '')]])),
+  salePhotoAdd: async big => { const i = id('p'); files[i] = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(big); }); sellers.find(x => x.owner === me.email).photos.push({id:i, path:i}); },
+  salePhotoRemove: async p => { sellers.forEach(x => x.photos = x.photos.filter(y => y.id !== p.id)); },
+  pickupSave: async p => { let k = pickups.find(k => k.owner === me.email); if (!k) pickups.push(k = {id:id('k'), owner:me.email}); Object.assign(k, p, {address:me.address, selling:sellers.some(x => x.owner === me.email)}); }, pickupCancel: async () => { pickups.splice(pickups.findIndex(k => k.owner === me.email), 1); },
+  adminSale: async () => copy({sellers, pickups}), adminSaleSet: async p => { Object.assign(sale, p); }, adminSaleHide: async (i, h) => { sellers.find(x => x.id === i).status = h ? 'hidden' : 'on'; }, adminPickedUp: async (i, d) => { pickups.find(k => k.id === i).picked_up = d; },
   attendees: async i => copy(going[i] || []),
   residents: async () => [...users.map(u => ({id:u.email, name:u.full_name, email:u.email, address:u.address, blocked:!!u.blocked, address_ok:null})), ...names.map(([name,address]) => ({id:name, name, email:'sample@example.com', address, blocked:false, address_ok:null}))],
   block: async (i, b) => { const u = users.find(u => u.email === i); if (u) u.blocked = b; }, tempPassword: async () => 'cabin-example',
   saveEvent: async p => { let e = evs.find(e => e.id === p.id); if (!e) evs.push(e = {slug:id('x'), sessions:[]}); Object.assign(e, p, {id:e.id || id('e')}); },
   saveSession: async p => { let s = ses(p.id); if (!s) evs.find(e => e.id === p.event_id).sessions.push(s = {id:id('s')}); Object.assign(s, p, {id:s.id, starts_at:east(p.start), ends_at:p.end ? east(p.end) : null, capacity:+p.capacity || null, max_party:+p.max_party}); },
 };
-document.getElementById('notice').innerHTML = '<p style="background:#f6e3b4;color:#3a2a10;padding:10px max(5vw,16px)"><b>Private preview.</b> Sample sign-ups only, and nothing you enter is saved. Create a pretend account to try the RSVP, the survey and the photo gallery. You will also see the Organizer page, which residents never see.</p>';
+document.getElementById('notice').innerHTML = '<p style="background:#f6e3b4;color:#3a2a10;padding:10px max(5vw,16px)"><b>Private preview.</b> Sample sign-ups only, and nothing you enter is saved. Create a pretend account to try the yard sale sign-up, the RSVP, the survey and the photo gallery. The yard sale homes, sellers and items are made up. You will also see the Organizer page, which residents never see.</p>';
 }</script>`;
-const html = fs.readFileSync(__dirname + '/index.html', 'utf8').replace(/<script src="https:\/\/cdn\.jsdelivr\.net[^>]*><\/script>\n/, '').replace('<!--PREVIEW-->', () => mock)
+const html = fs.readFileSync(__dirname + '/index.html', 'utf8').replace(/<script src="https:\/\/cdn\.jsdelivr\.net[^>]*><\/script>\n/, '').replace('<!--PREVIEW-->', () => `<style>${yard('leaflet.css').replace(/url\([^)]*\)/g, 'none')}${yard('sale.css')}</style><script>${yard('leaflet.js')}</script><script>${yard('map-data.js')}</script><script>${yard('sale.js')}</script>` + mock)
   .replace(/src="((?:logo|homes)\.webp)"/g, (_, n) => `src="${uri(n)}"`)
   .replace('src="art/${ART[e.slug] || \'community-event.svg\'}"', () => 'src="${PICS[ART[e.slug] || \'community-event.svg\']}"')
   .replace('const ART =', () => `const PICS = ${JSON.stringify(Object.fromEntries(fs.readdirSync(__dirname + '/art').map(n => [n, uri('art/' + n)])))};\nconst ART =`);
