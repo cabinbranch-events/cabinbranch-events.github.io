@@ -2,7 +2,7 @@
 // index.html passes its own helpers in as C, so accounts, windows, buttons and photos work the same as on the rest of the site.
 window.YardSale = (() => {
 let C, $, esc, homes = [], pics = {}, map, marks, routeLayer;
-let find = '', cats = new Set(), favOnly = false, routing = false, picking = false, start = null, order = null, travel = 'walking';
+let find = '', cats = new Set(), routing = false, picking = false, start = null, order = null, travel = 'walking';
 
 const CATEGORIES = ['Baby gear and maternity items','Baby and toddler clothing','Kids’ clothing','Women’s clothing','Men’s clothing','Shoes and accessories','Toys and games','Books','Furniture','Home decor and kitchenware','Electronics','Tools and garden','Sports and outdoor equipment','Seasonal and holiday items','Crafts and hobby supplies','Plants','Free items'];
 const PLACES = {front:'Front yard', rear:'Rear garage or alley', driveway:'Driveway or front garage', other:'Somewhere else'};
@@ -17,9 +17,6 @@ const hours = x => `${clock(x.opens)} to ${clock(x.closes)}`;
 const street = a => a.split(',')[0].trim();
 const S = () => C.sale();
 const HOUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 12h3v8h5v-6h4v6h5v-8h3z"/></svg>';
-const favKey = 'cb-yard-sale-hearts';
-let favs = new Set(); try { favs = new Set(JSON.parse(localStorage.getItem(favKey) || '[]')); } catch {}
-const heart = id => { favs.has(id) ? favs.delete(id) : favs.add(id); try { localStorage.setItem(favKey, JSON.stringify([...favs])); } catch {} };
 // homes a shopper added to their route one by one; while there are none, the route takes every home on the map
 const pickKey = 'cb-yard-sale-route';
 let picks = new Set(); try { picks = new Set(JSON.parse(localStorage.getItem(pickKey) || '[]')); } catch {}
@@ -136,7 +133,7 @@ function home(){
 // ---------- shoppers' map ----------
 function mapPart(){
   return `<section class="band alt" id="map-part"><div class="in" style="max-width:1400px"><h2>Yard sale map</h2>${S().map_public ? '<p class="sub">Tap a home to see what’s for sale.</p>' : `<p class="sub">Only you can see this map for now. Shoppers see it once it’s turned on.${S().visible ? '' : ' It includes 5 made-up homes, 101 Sample Lane to 505 Test Terrace, so you can try it. They disappear when you switch residents to the full page.'}</p>`}
-   <div class="ys-tools"><div><label for="ys-q">Search for an item</label><input id="ys-q" type="search" placeholder="bike, crib, LEGO" value="${esc(find)}"></div><button class="btn ghost" id="ys-fav" aria-pressed="${favOnly}"></button><button class="btn" id="ys-r">Build my route</button></div>
+   <div class="ys-tools"><div><label for="ys-q">Search for an item</label><input id="ys-q" type="search" placeholder="bike, crib, LEGO" value="${esc(find)}"></div><button class="btn" id="ys-r">Build my route</button></div>
    <div class="ys-filter" id="ys-cats" role="group" aria-label="Show only"></div><div id="ys-route"></div>
    <div class="ys-duo"><div class="ys-map" id="ys-map" role="region" aria-label="Map of the yard sales"></div><div class="ys-side" id="ys-side" aria-live="polite"><p style="padding:16px 0">Loading the homes…</p></div></div>
    <div id="ys-pics"></div></div></section>`;
@@ -153,39 +150,36 @@ async function startMap(){
   const mine = map;
   map.on('click', ev => { if (!picking) return; picking = false; $('#ys-map').classList.remove('picking'); start = {lat:ev.latlng.lat, lng:ev.latlng.lng, label:'The spot you picked'}; build(); });
   $('#ys-q').oninput = ev => { find = ev.target.value; order = null; paint(); };
-  $('#ys-fav').onclick = () => { favOnly = !favOnly; order = null; paint(); };
   $('#ys-r').onclick = () => { routing = true; routePanel(); $('#ys-from').focus(); };
   try { homes = await C.api.saleList(); const need = homes.flatMap(h => h.photos.map(p => p + '-s.jpg')).filter(n => !pics[n]); if (need.length) Object.assign(pics, await C.api.salePhotoUrls(need)); homes = homes.concat(await samples()); }
   catch(e){ if (map === mine) $('#ys-side').innerHTML = `<p class="msg err">The homes could not load. ${esc(C.err(e))}</p>`; return; }
   if (map !== mine) return;
-  favs = new Set([...favs].filter(id => homes.some(h => h.id === id)));
   picks = new Set([...picks].filter(id => homes.some(h => h.id === id)));
   if (order && (order.length !== stops().length || order.some(id => !homes.some(h => h.id === id)))) order = null;   // the list changed since the route was built
   if (homes.length) map.fitBounds(L.latLngBounds(homes.map(h => [h.lat, h.lng])).pad(.12), {maxZoom:17.5});
   paint();
 }
 const hay = h => [...h.categories, ...h.keywords, ...h.featured, h.notes, h.address].join(' ').toLowerCase().replace(/’/g, "'");
-const shown = () => { const w = find.toLowerCase().replace(/’/g, "'").split(/\s+/).filter(Boolean).map(x => x.length > 3 ? x.replace(/s$/, '') : x); return homes.filter(h => (!favOnly || favs.has(h.id)) && (!cats.size || h.categories.some(c => cats.has(c))) && w.every(x => hay(h).includes(x))); };
+const shown = () => { const w = find.toLowerCase().replace(/’/g, "'").split(/\s+/).filter(Boolean).map(x => x.length > 3 ? x.replace(/s$/, '') : x); return homes.filter(h => (!cats.size || h.categories.some(c => cats.has(c))) && w.every(x => hay(h).includes(x))); };
 function paint(){
   if (!map) return; const list = order ? stops() : shown(), all = CATEGORIES.concat([...new Set(homes.flatMap(h => h.categories))].filter(c => !CATEGORIES.includes(c))).filter(c => homes.some(h => h.categories.includes(c)));
-  $('#ys-fav').textContent = `${favOnly ? '♥' : '♡'} My favorites (${favs.size})`; $('#ys-fav').setAttribute('aria-pressed', favOnly); $('#ys-fav').className = 'btn' + (favOnly ? '' : ' ghost');
   $('#ys-r').textContent = `Build my route${picks.size ? ` (${picks.size})` : ''}`;
   $('#ys-cats').innerHTML = all.map(c => `<button type="button" aria-pressed="${cats.has(c)}">${esc(c)}</button>`).join('');
   [...$('#ys-cats').children].forEach((b, i) => b.onclick = () => { const x = $('#ys-cats').scrollLeft; cats.has(all[i]) ? cats.delete(all[i]) : cats.add(all[i]); order = null; paint(); $('#ys-cats').scrollLeft = x; $('#ys-cats').children[i].focus({preventScroll:true}); });
   const seq = order ? order.map(id => homes.find(h => h.id === id)) : list;
   marks.clearLayers(); routeLayer.clearLayers();
   list.forEach(h => { for (const p of shapes.buildings) if (inside(h, p)) { L.polygon(p, {interactive:false, stroke:false, fillColor:'#8a251b', fillOpacity:.45}).addTo(marks); break; } });
-  list.forEach(h => { const n = order ? order.indexOf(h.id) + 1 : 0; L.marker([h.lat, h.lng], {icon:pinIcon(favs.has(h.id) ? 'fav' : '', n ? `<i>${n}</i>` : HOUSE), title:h.address, alt:`${h.address}${n ? ', stop ' + n : ''}`, riseOnHover:true}).addTo(marks).on('click', () => { if (!picking) house(h.id); }); });
+  list.forEach(h => { const n = order ? order.indexOf(h.id) + 1 : 0; L.marker([h.lat, h.lng], {icon:pinIcon(!order && picks.has(h.id) ? 'picked' : '', n ? `<i>${n}</i>` : HOUSE), title:h.address, alt:`${h.address}${n ? ', stop ' + n : ''}`, riseOnHover:true}).addTo(marks).on('click', () => { if (!picking) house(h.id); }); });
   if (order) { L.polyline([[start.lat, start.lng], ...seq.map(h => [h.lat, h.lng])], {color:'#1d6b3a', weight:4, dashArray:'2 9', interactive:false}).addTo(routeLayer); L.marker([start.lat, start.lng], {icon:pinIcon('start', '<i>GO</i>'), title:'Your start', alt:'Your start'}).addTo(routeLayer); }
-  $('#ys-side').innerHTML = !homes.length ? '<p style="padding:16px 0">No homes have signed up yet.</p>' : !list.length ? `<p style="padding:16px 0">${favOnly && !favs.size ? 'Tap a heart to save a home here.' : 'No homes match. Try another word or filter.'}</p><button class="btn ghost" id="ys-clear">Show all homes</button>`
-    : `<p style="padding:14px 0 6px" class="muted">${order ? `Your route, ${seq.length} stop${seq.length > 1 ? 's' : ''}` : `${list.length} home${list.length > 1 ? 's' : ''}`}</p><ul class="ys-list">${seq.map((h, i) => `<li>${order ? `<span class="ys-num">${i + 1}</span>` : '<span></span>'}<button class="go" data-home="${h.id}"><b>${esc(h.address)}</b><small>${hours(h)}. ${esc(h.featured.concat(h.categories).slice(0, 4).join(', '))}</small></button><button class="ys-heart" data-heart="${h.id}" aria-pressed="${favs.has(h.id)}" aria-label="Save ${esc(h.address)} to my favorites">${favs.has(h.id) ? '♥' : '♡'}</button></li>`).join('')}</ul>`;
-  if ($('#ys-clear')) $('#ys-clear').onclick = () => { find = ''; $('#ys-q').value = ''; cats.clear(); favOnly = false; paint(); };
+  $('#ys-side').innerHTML = !homes.length ? '<p style="padding:16px 0">No homes have signed up yet.</p>' : !list.length ? `<p style="padding:16px 0">No homes match. Try another word or filter.</p><button class="btn ghost" id="ys-clear">Show all homes</button>`
+    : `<p style="padding:14px 0 6px" class="muted">${order ? `Your route, ${seq.length} stop${seq.length > 1 ? 's' : ''}` : `${list.length} home${list.length > 1 ? 's' : ''}`}</p><ul class="ys-list">${seq.map((h, i) => `<li>${order ? `<span class="ys-num">${i + 1}</span>` : '<span></span>'}<button class="go" data-home="${h.id}"><b>${esc(h.address)}</b><small>${hours(h)}. ${esc(h.featured.concat(h.categories).slice(0, 4).join(', '))}</small></button><button class="ys-add" data-pick="${h.id}" aria-pressed="${onRoute(h.id)}" aria-label="${esc(h.address)}: ${onRoute(h.id) ? 'on my route, remove it' : 'add to my route'}">${onRoute(h.id) ? '✓ On route' : '+ Route'}</button></li>`).join('')}</ul>`;
+  if ($('#ys-clear')) $('#ys-clear').onclick = () => { find = ''; $('#ys-q').value = ''; cats.clear(); paint(); };
   const album = (picks.size ? shown() : seq).filter(h => h.photos.some(p => pics[p + '-s.jpg']));
   $('#ys-pics').innerHTML = album.length ? `<h3 style="margin:32px 0 14px">Photos from the sellers</h3><div class="pics">${album.map(h => { const n = h.photos.filter(p => pics[p + '-s.jpg']); return `<button type="button" class="pic" data-album="${h.id}"><img src="${esc(pics[n[0] + '-s.jpg'])}" alt="Items for sale at ${esc(h.address)}" loading="lazy"><span class="pt"><b>${esc(h.address)}</b><small>${n.length} photo${n.length > 1 ? 's' : ''}. ${esc(h.featured[0] || h.categories[0])}</small></span></button>`; }).join('')}</div>` : '';
   const box = $('#map-part');
   box.querySelectorAll('[data-home]').forEach(b => b.onclick = () => house(b.dataset.home));
   box.querySelectorAll('[data-album]').forEach(b => b.onclick = () => viewer(album, b.dataset.album));
-  box.querySelectorAll('[data-heart]').forEach(b => b.onclick = () => { const id = b.dataset.heart; heart(id); if (favOnly) order = null; paint(); box.querySelector(`[data-heart="${id}"]`)?.focus({preventScroll:true}); });
+  box.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { const id = b.dataset.pick; pick(id); box.querySelector(`[data-pick="${id}"]`)?.focus({preventScroll:true}); });
   if (routing) routePanel();
 }
 const mapsTo = a => a + ', Clarksburg, MD 20871';
@@ -219,9 +213,8 @@ async function house(id){
    ${h.photos.length ? `<div class="ys-shots">${h.photos.map((p, i) => `<img data-p="${esc(p)}" src="${esc(pics[p + '.jpg'] || pics[p + '-s.jpg'])}" alt="Items for sale, photo ${i + 1}">`).join('')}</div>` : ''}
    ${h.featured.length ? `<h3 style="margin:20px 0 4px;font-size:21px">Featured</h3><p>${h.featured.map(esc).join('<br>')}</p>` : ''}<h3 style="margin:20px 0 0;font-size:21px">For sale</h3><p>${h.categories.map(c => `<span class="tag" style="margin-top:8px">${esc(c)}</span>`).join('')}</p>${h.keywords.length ? `<p style="margin-top:10px">Also: ${h.keywords.map(esc).join(', ')}</p>` : ''}
    ${h.notes ? `<p style="margin-top:14px;white-space:pre-line">${esc(h.notes)}</p>` : ''}
-   <div class="acts">${routeButton(id)}<button class="btn ${favs.has(id) ? '' : 'ghost'}" id="h-f" aria-pressed="${favs.has(id)}">${favs.has(id) ? '♥ Saved' : '♡ Save to favorites'}</button><a class="btn ghost" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?${esc(new URLSearchParams({api:1, destination:mapsTo(h.address)}))}">Directions</a><button class="btn ghost" data-close>Close</button></div>${routeLink()}`, 'wide');
+   <div class="acts">${routeButton(id)}<a class="btn ghost" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?${esc(new URLSearchParams({api:1, destination:mapsTo(h.address)}))}">Directions</a><button class="btn ghost" data-close>Close</button></div>${routeLink()}`, 'wide');
   $('#r-add').onclick = () => { pick(id); house(id); $('#r-add').focus(); }; if ($('#r-go')) $('#r-go').onclick = goRoute;
-  $('#h-f').onclick = () => { heart(id); if (favOnly) order = null; paint(); house(id); $('#h-f').focus(); };
   const big = h.photos.map(p => p + '.jpg').filter(n => !pics[n]);
   if (big.length) try { Object.assign(pics, await C.api.salePhotoUrls(big)); C.dlg.querySelectorAll('[data-p]').forEach(im => { const u = pics[im.dataset.p + '.jpg'], n = new Image(); n.onload = () => { im.src = u; }; if (u) n.src = u; }); } catch {}
 }
@@ -246,7 +239,7 @@ function legs(){   // Google Maps takes ten stops at a time
 }
 function routePanel(bad){
   const n = stops().length, was = $('#ys-from')?.value ?? (start?.typed || '');
-  $('#ys-route').innerHTML = `<div class="ys-route"><h3 style="font-size:22px">Build my route</h3><p style="margin-top:4px">${picks.size ? `We’ll put the ${n === 1 ? 'address' : `${n} addresses`} you added in a good order. Add more from the photos or from any home on the map.` : favOnly ? `We’ll put your ${n} favorite${n === 1 ? '' : 's'} in a good order.` : `We’ll put the ${n} home${n === 1 ? '' : 's'} on the map now in a good order. To visit fewer, search, filter or use your favorites first.`}</p>${picks.size ? `<div class="ys-picks" role="group" aria-label="Addresses on my route">${stops().map(h => `<button type="button" data-drop="${h.id}" aria-label="Remove ${esc(h.address)} from my route">${esc(h.address)} <span aria-hidden="true">✕</span></button>`).join('')}</div>` : ''}
+  $('#ys-route').innerHTML = `<div class="ys-route"><h3 style="font-size:22px">Build my route</h3><p style="margin-top:4px">${picks.size ? `We’ll put the ${n === 1 ? 'address' : `${n} addresses`} you added in a good order. Add more from the list, the photos or any home on the map.` : `We’ll put the ${n} home${n === 1 ? '' : 's'} on the map now in a good order. To visit fewer, tap “+ Route” on the homes you like, or search and filter first.`}</p>${picks.size ? `<div class="ys-picks" role="group" aria-label="Addresses on my route">${stops().map(h => `<button type="button" data-drop="${h.id}" aria-label="Remove ${esc(h.address)} from my route">${esc(h.address)} <span aria-hidden="true">✕</span></button>`).join('')}</div>` : ''}
    <form id="ys-rf"><div class="two"><div><label for="ys-from">Starting address in Cabin Branch</label><input id="ys-from" placeholder="House number and street" value="${esc(was)}"></div><div><label for="ys-by">Getting around by</label><select id="ys-by"><option value="walking">Walking</option><option value="driving" ${travel === 'driving' ? 'selected' : ''}>Driving</option></select></div></div>
    <div class="acts"><button class="btn">Start here</button><button type="button" class="btn ghost" id="ys-gps">Use my location</button><button type="button" class="btn ghost" id="ys-club">Start at the Clubhouse</button><button type="button" class="btn ghost" id="ys-tap">Pick on the map</button></div></form><div id="ys-rm" aria-live="polite">${bad ? `<p class="msg err">${esc(bad)}</p>` : ''}</div>
    ${order ? `<p class="msg" style="background:#fff">Starting from ${esc(start.label)}. The green line shows the order of the stops. For street-by-street directions, open Google Maps:</p><div class="acts" style="margin-top:12px">${legs().map(([a, b, u]) => `<a class="btn" target="_blank" rel="noopener" href="${esc(u)}">${order.length <= 10 ? 'Open in Google Maps' : a === b ? `Stop ${a}` : `Stops ${a} to ${b}`}</a>`).join('')}<button class="btn ghost" id="ys-end">Clear route</button></div>` : ''}</div>`;
