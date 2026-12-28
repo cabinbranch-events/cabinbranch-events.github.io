@@ -159,7 +159,7 @@ const local = d => d ? new Intl.DateTimeFormat('sv-SE', {timeZone: TZ, dateStyle
 const people = r => [r.adults && `${r.adults} adult${r.adults > 1 ? 's' : ''}`, r.kids && `${r.kids} kid${r.kids > 1 ? 's' : ''}`].filter(Boolean).join(' and ');
 const help = CONTACT ? `Email ${esc(CONTACT)}.` : 'Contact the Social Committee.';
 const FRIENDLY = {EMAIL_IN_USE: 'That email already has an account. Use “Sign in” instead. Committee members: use your committee site password.',
-  ADDRESS_NOT_FOUND: 'We could not find that address on the Cabin Branch list. Check the house number and street name. If it is right, ' + help.replace(/^./, c => c.toLowerCase())};
+  ADDRESS_NOT_FOUND: 'Sorry, we don’t have this address as part of the Cabin Branch HOA community. Please check the house number and street name. If this is a mistake, please call the on-site office at 301-540-6010.'};
 
 const RESET = {no: 'That email and address don’t match an account. Use the address you signed up with. Social Committee members reset their password on the committee site.', wait: 'There were too many tries. Please wait an hour and try again.'};
 

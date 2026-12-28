@@ -25,7 +25,7 @@ for r in R('segment'):
         l=l.simplify(4e-6)
         roads.append([k,(r['names'] or {}).get('primary') or '',ring(l.coords),l.length])
 print(collections.Counter(r[0] for r in roads))
-skip={'Clarksburg Road','West Old Baltimore Road','Gateway Center Drive','Frederick Road'}
+skip={'West Old Baltimore Road','Gateway Center Drive','Frederick Road'}
 ad=collections.defaultdict(dict)
 for x in R('address'):
     g=wkb.loads(x['geometry']);s=x['street']
