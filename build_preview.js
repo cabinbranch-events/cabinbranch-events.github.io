@@ -52,7 +52,7 @@ window.PORTAL_PREVIEW = {
   salePhotoAdd: async big => { const i = id('p'); files[i] = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(big); }); sellers.find(x => x.owner === me.email).photos.push({id:i, path:i}); },
   salePhotoRemove: async p => { sellers.forEach(x => x.photos = x.photos.filter(y => y.id !== p.id)); },
   pickupSave: async p => { let k = pickups.find(k => k.owner === me.email); if (!k) pickups.push(k = {id:id('k'), owner:me.email}); Object.assign(k, p, {address:me.address, selling:sellers.some(x => x.owner === me.email)}); }, pickupCancel: async () => { pickups.splice(pickups.findIndex(k => k.owner === me.email), 1); },
-  saleNotify: async e => { if (!notify.some(n => n.email === e)) notify.push({email:e, sent:false}); }, adminNotifyRemove: async e => { notify.splice(notify.findIndex(n => n.email === e), 1); },
+  saleNotify: async e => { if (!notify.some(n => n.email === e)) notify.push({email:e, sent:false}); }, saleMailTest: async () => me.email, adminNotifyRemove: async e => { notify.splice(notify.findIndex(n => n.email === e), 1); },
   adminSale: async () => copy({sellers, pickups, notify}), adminSaleSet: async p => { Object.assign(sale, p); }, adminSaleHide: async (i, h) => { sellers.find(x => x.id === i).status = h ? 'hidden' : 'on'; }, adminPickedUp: async (i, d) => { pickups.find(k => k.id === i).picked_up = d; },
   attendees: async i => copy(going[i] || []),
   residents: async () => [...users.map(u => ({id:u.email, name:u.full_name, email:u.email, address:u.address, blocked:!!u.blocked, address_ok:null})), ...names.map(([name,address]) => ({id:name, name, email:'sample@example.com', address, blocked:false, address_ok:null}))],
