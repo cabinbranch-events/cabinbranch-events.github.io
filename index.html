@@ -137,7 +137,7 @@ footer .in{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))
 <footer class="band"><div class="in">
  <div><h2>On Site Office</h2><p>Toni Szajna, AMS, PCAM<br>22201 Fulmer Avenue<br>Clarksburg, MD 20871<br>Phone: 301-540-6010</p></div>
  <div><h2>Managed By</h2><p>The Management Group Associates, Inc.<br>20440 Century Boulevard, Suite 100<br>Germantown, MD 20874<br>Phone: 301-948-6666</p></div>
- <div><h2>About these events</h2><p>Run by the Cabin Branch Social Committee for Cabin Branch residents. Dates marked “planned” may still change. Your name, email and address are used only to manage sign-ups, and only event organizers can see them. If you share a photo or comment, signed-in neighbors see your first name and last initial.</p></div></div></footer>
+ <div><h2>About these events</h2><p>Run by the Cabin Branch Social Committee for Cabin Branch residents. Dates marked “planned” may still change. Your name, email and address are used only to manage sign-ups, and only event organizers can see them. If you share a photo or comment, signed-in neighbors see your first name and last initial. We count visits as daily totals, without names or tracking cookies.</p></div></div></footer>
 <dialog id="dlg" aria-labelledby="dt"></dialog>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -207,6 +207,7 @@ const live = () => {
     comment: (p_photo, p_body) => call('photo_comment', {p_photo, p_body}),
     hideComment: p_comment => call('comment_hide', {p_comment}),
     removePhoto: async p => { await call('photo_remove', {p_photo:p.id}); await wipe(p); },
+    visit: (p_page, p_phone, p_first) => call('visit', {p_page, p_phone, p_first}), visits: () => call('admin_visits'),
     // yard sale
     sale: () => call('sale'), saleList: () => call('sale_list'), saleNotify: p_email => call('sale_notify_me', {p_email}), saleMailTest: async () => { const {data, error} = await sb.functions.invoke('portal-sale-email', {body:{test:true}}); if (error || data?.error) throw new Error(data?.error || 'The test could not be sent. Please try again.'); return data.sent; }, adminNotifyRemove: p_email => call('admin_sale_notify_remove', {p_email}), saleSave: p => call('sale_save', {p}), pickupSave: p => call('sale_pickup_save', {p}), pickupCancel: () => call('sale_pickup_cancel'),
     saleCancel: async () => { for (const path of await call('sale_cancel')) await wipeSale({path}); },
@@ -237,9 +238,19 @@ async function boot(){
   catch(e){ main.innerHTML = `<div class="band"><div class="in"><p class="msg err">The events could not load. ${esc(err(e))}</p><div class="acts"><button class="btn" id="again">Try again</button></div></div></div>`; $('#again').onclick = boot; }
 }
 
+// Counts openings as daily totals (db/13_visits.sql). The browser only remembers today's date, so a device counts as one visitor a day.
+const counted = new Set();
+function count(page){
+  if (!api?.visit || me?.organizer || counted.has(page)) return; counted.add(page);
+  let first = !count.done; count.done = true;
+  try { const today = f(new Date(), {dateStyle:'short'}); if (localStorage.getItem('counted') === today) first = false; else localStorage.setItem('counted', today); } catch {}
+  Promise.resolve(api.visit(page, matchMedia('(max-width:700px)').matches, first)).catch(() => {});   // never in the visitor's way
+}
+
 // ---------- pages ----------
 function draw(){
   if (view === 'org' && !me?.organizer || view === 'mine' && !me || view === 'sale' && !sale) view = 'events';
+  setTimeout(() => count(view));   // after a link in an email has picked its page
   window.YardSale?.stop();
   const waiting = me?.organizer ? photos.filter(p => p.status === 'waiting').length : 0;
   const tabs = [['events','Events'], ...(sale ? [['sale','Yard sale']] : []), ['gallery','Gallery'], ...(me ? [['mine','My RSVPs']] : []), ['surveys','Surveys'], ...(me?.organizer ? [['org','Organizer' + (waiting ? ` (${waiting})` : '')]] : []), ['account', me ? 'Account' : 'Sign in']];
@@ -364,6 +375,7 @@ function eventsPage(){
   $('#who').onchange = ev => { filter = ev.target.value; at = 0; keep('#who'); };
 }
 function eventDetails(id){
+  count('event:' + events.find(x => x.id === id).slug);
   const e = events.find(x => x.id === id), l = e.sessions.filter(s => !past(s)), more = events.filter(x => x.published && x !== e && (!x.sessions.length || coming(x).length));
   open(`<div class="epic">${pic(e)}</div><div class="ebody"><h2 id="dt">${esc(e.title)}</h2><p style="margin-top:8px">${esc(e.summary)}</p><dl style="margin-top:16px"><div><dt>When</dt><dd>${esc(e.when_text || 'Date to be announced')}</dd></div><div><dt>Where</dt><dd>${esc(e.location || 'To be announced')}</dd></div><div><dt>For</dt><dd>${e.groups.map(g => GROUPS[g]).filter(Boolean).join(', ')}</dd></div></dl>
    ${e.tentative ? '<p class="muted" style="margin-top:8px">This is the planned date and may change.</p>' : ''}${l.some(s => s.rsvp_open || s.cancelled || mine(s.id)) ? `<h3 style="margin:22px 0 6px">Choose a date</h3><ul class="dates">${l.map(s => dateRow(e, s)).join('')}</ul>` : ''}
@@ -535,8 +547,9 @@ function bindCal(e, s){ if ($('#ics')) $('#ics').onclick = ev => { ev.preventDef
 // ---------- organizer ----------
 function orgPage(){
   main.innerHTML = `<section class="band"><div class="in"><h2>Organizer</h2><p class="muted" style="margin-top:6px">Only you can see this page.</p>
-   <div class="chips">${[['events','Events and sign-ups'],['photos',`Photos${photos.some(p => p.status === 'waiting') ? ` (${photos.filter(p => p.status === 'waiting').length} to approve)` : ''}`],...(sale ? [['sale','Yard sale']] : []),['people','Residents']].map(([k,l]) => `<button id="org-${k}" data-org="${k}" aria-pressed="${k === orgTab}">${l}</button>`).join('')}</div><div id="ob"></div></div></section>`;
+   <div class="chips">${[['events','Events and sign-ups'],['photos',`Photos${photos.some(p => p.status === 'waiting') ? ` (${photos.filter(p => p.status === 'waiting').length} to approve)` : ''}`],...(sale ? [['sale','Yard sale']] : []),['people','Residents'],['visits','Visitors']].map(([k,l]) => `<button id="org-${k}" data-org="${k}" aria-pressed="${k === orgTab}">${l}</button>`).join('')}</div><div id="ob"></div></div></section>`;
   if (orgTab === 'people') return peopleTab();
+  if (orgTab === 'visits') return visitsTab();
   if (orgTab === 'photos') return photosTab();
   if (orgTab === 'sale' && sale) return saleScreen($('#ob'), () => { if (view === 'org' && orgTab === 'sale') YardSale.organizer(saleKit()); });
   $('#ob').innerHTML = `<div class="acts"><button class="btn" id="newev">Add an event</button></div>${events.map(e => `<article class="ev" style="border-top:1px solid var(--line);padding-top:16px;margin-top:16px"><h3>${esc(e.title)}</h3><p class="when">${esc(e.when_text)}</p>
@@ -551,6 +564,19 @@ async function peopleTab(){
     $('#ob').innerHTML = `<p style="margin-top:12px">${rs.length} account${rs.length === 1 ? '' : 's'}.${rs.some(r => r.address_ok === null) ? ' Addresses can’t be checked until the official Cabin Branch address list is added, so look them over yourself.' : ''}</p><div id="om" aria-live="polite"></div>
      <table class="stack"><thead><tr><th>Name</th><th>Address</th><th>Email</th><th></th></tr></thead><tbody>${rs.map(r => `<tr><td data-l="Name"><b>${esc(r.name)}</b>${r.blocked ? ' (blocked)' : ''}${r.committee ? '<br><span class="muted">Committee member</span>' : ''}</td><td data-l="Address">${esc(r.address)}${r.address_ok === false ? '<br><b style="color:var(--red)">Not on the official list</b>' : ''}</td><td data-l="Email">${esc(r.email)}</td>
      <td>${r.committee ? '' : `<div class="acts" style="margin:0"><button class="btn ghost" data-pw="${esc(r.id)}">New password</button><button class="btn warn" data-block="${esc(r.id)}" data-on="${!r.blocked}">${r.blocked ? 'Unblock' : 'Block'}</button></div>`}</td></tr>`).join('')}</tbody></table>`;
+  } catch(e){ $('#ob').innerHTML = `<p class="msg err">${esc(err(e))}</p>`; }
+}
+const PAGES = {events:'Events page', sale:'Yard sale', gallery:'Gallery', mine:'My RSVPs', surveys:'Surveys'};
+async function visitsTab(){
+  $('#ob').innerHTML = '<p>Loading…</p>';
+  try {
+    const vs = await api.visits(); if (!$('#ob') || orgTab !== 'visits') return;
+    const sum = l => l.reduce((t, v) => t + v.n, 0), people = vs.filter(v => v.page === 'visitors'), rest = vs.filter(v => v.page !== 'visitors');
+    const days = [...new Set(vs.map(v => v.day))].map(d => { const p = people.filter(v => v.day === d); return {d, all:sum(p), phone:sum(p.filter(v => v.phone))}; }), top = Math.max(1, ...days.map(x => x.all));
+    const pages = [...new Set(rest.map(v => v.page))].map(k => ({name:PAGES[k] || rest.find(v => v.page === k).title || k, n:sum(rest.filter(v => v.page === k))})).sort((a, b) => b.n - a.n);
+    $('#ob').innerHTML = `<p style="margin-top:12px">Totals for the last 60 days, never names. Each phone or computer counts once a day, so somebody who uses both counts twice. Your own visits are left out while you’re signed in.</p>${days.length ? `
+     <table class="stack"><thead><tr><th>Day</th><th>Visitors</th><th>On a phone</th><th>On a computer</th></tr></thead><tbody>${days.map(x => `<tr><td data-l="Day"><b>${f(x.d + 'T17:00Z',{weekday:'short',month:'short',day:'numeric'})}</b></td><td data-l="Visitors"><b>${x.all}</b><div class="bar"><i style="width:${x.all / top * 100}%"></i></div></td><td data-l="On a phone">${x.phone}</td><td data-l="On a computer">${x.all - x.phone}</td></tr>`).join('')}</tbody></table>
+     <h3 style="margin-top:28px">What people opened</h3><table class="stack"><thead><tr><th>Page or event</th><th>Times opened</th></tr></thead><tbody>${pages.map(x => `<tr><td data-l="Page or event"><b>${esc(x.name)}</b></td><td data-l="Times opened">${x.n}</td></tr>`).join('')}</tbody></table>` : '<p class="msg">No visits counted yet. Counting started December 28, 2026.</p>'}`;
   } catch(e){ $('#ob').innerHTML = `<p class="msg err">${esc(err(e))}</p>`; }
 }
 async function whoDialog(id){
