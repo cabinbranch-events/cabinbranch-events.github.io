@@ -208,7 +208,7 @@ const live = () => {
     hideComment: p_comment => call('comment_hide', {p_comment}),
     removePhoto: async p => { await call('photo_remove', {p_photo:p.id}); await wipe(p); },
     // yard sale
-    sale: () => call('sale'), saleList: () => call('sale_list'), saleSave: p => call('sale_save', {p}), pickupSave: p => call('sale_pickup_save', {p}), pickupCancel: () => call('sale_pickup_cancel'),
+    sale: () => call('sale'), saleList: () => call('sale_list'), saleNotify: p_email => call('sale_notify_me', {p_email}), adminNotifyRemove: p_email => call('admin_sale_notify_remove', {p_email}), saleSave: p => call('sale_save', {p}), pickupSave: p => call('sale_pickup_save', {p}), pickupCancel: () => call('sale_pickup_cancel'),
     saleCancel: async () => { for (const path of await call('sale_cancel')) await wipeSale({path}); },
     salePhotoUrls: names => signed(saleBucket, names),
     salePhotoAdd: async (big, small) => { const path = await upload(saleBucket, big, small); return call('sale_photo_add', {p_path:path}); },
@@ -249,6 +249,7 @@ function draw(){
 $('#nav').onclick = ev => { const v = ev.target.dataset.view; if (!v) return; if (v === 'account' && !me) return authDialog(); view = v; saleSub = ''; address(); draw(); scrollTo(0,0); };
 
 // ---------- yard sale (its own files, fetched only when needed) ----------
+const saleLabel = () => sale.visible ? 'Sell, donate or shop' : 'Be the first to know when registration opens';
 const isSale = e => sale && e.id === sale.event_id;
 const address = () => { try { history.replaceState(null, '', view === 'sale' ? '#yard-sale' + (saleSub ? '/' + saleSub : '') : location.pathname + location.search); } catch {} };
 function goSale(sub = ''){ view = 'sale'; saleSub = sub; address(); draw(); if (!['what-we-take','map'].includes(sub)) scrollTo(0, 0); }
@@ -344,7 +345,7 @@ function eventCard(e, i){
   const l = coming(e), going = l.filter(s => mine(s.id)).length, big = !i;
   return `<article class="card ${big ? 'big' : ''}"><div class="cp">${pic(e)}</div><div class="cb"><h3>${esc(e.title).replace(/\S+-\S+/g, '<span style="white-space:nowrap">$&</span>')}</h3><p class="cw">${esc(daysOf(e))}</p><p>${l.length ? (l.every(s => times(s) === times(l[0])) ? cap(times(l[0])) : 'Times are different for each date') : ''}${big ? `<br>${esc(e.location || 'Location to be announced')}` : ''}</p>
    ${e.tentative ? '<p class="muted">Planned date, may change</p>' : ''}${going ? `<p class="going">You’re going${l.length > 1 ? ` to ${going} date${going > 1 ? 's' : ''}` : ''}</p>` : ''}
-   <button class="btn ${canRsvp(e) || isSale(e) ? '' : 'ghost'}" id="open-${e.id}" ${isSale(e) ? 'data-sale=""' : `data-open="${e.id}"`}>${isSale(e) ? 'Sell, donate or shop' : canRsvp(e) ? big ? 'Pick your dates and RSVP' : 'RSVP' : 'See details'}</button></div></article>`;
+   <button class="btn ${canRsvp(e) || isSale(e) && sale.visible ? '' : 'ghost'}" id="open-${e.id}" ${isSale(e) && sale.visible ? 'data-sale=""' : `data-open="${e.id}"`}>${isSale(e) && sale.visible ? saleLabel() : canRsvp(e) ? big ? 'Pick your dates and RSVP' : 'RSVP' : 'See details'}</button></div></article>`;
 }
 const PER_PAGE = 5;
 function eventsPage(){
@@ -366,7 +367,7 @@ function eventDetails(id){
   open(`<div class="epic">${pic(e)}</div><div class="ebody"><h2 id="dt">${esc(e.title)}</h2><p style="margin-top:8px">${esc(e.summary)}</p><dl style="margin-top:16px"><div><dt>When</dt><dd>${esc(e.when_text || 'Date to be announced')}</dd></div><div><dt>Where</dt><dd>${esc(e.location || 'To be announced')}</dd></div><div><dt>For</dt><dd>${e.groups.map(g => GROUPS[g]).filter(Boolean).join(', ')}</dd></div></dl>
    ${e.tentative ? '<p class="muted" style="margin-top:8px">This is the planned date and may change.</p>' : ''}${l.some(s => s.rsvp_open || s.cancelled || mine(s.id)) ? `<h3 style="margin:22px 0 6px">Choose a date</h3><ul class="dates">${l.map(s => dateRow(e, s)).join('')}</ul>` : ''}
    ${more.length ? `<h3 class="mh">More upcoming events</h3><ul class="more">${more.map(x => `<li><button type="button" data-more="${x.id}">${pic(x)}<span><b>${esc(x.title)}</b><small>${esc(daysOf(x))}</small></span></button></li>`).join('')}</ul>` : ''}
-   <div class="acts">${isSale(e) ? '<button class="btn" id="d-sale">Sell, donate or shop</button>' : ''}<button class="btn ghost" data-close>Close</button></div></div>`, 'wide evd');
+   <div class="acts">${isSale(e) ? `<button class="btn" id="d-sale">${saleLabel()}</button>` : ''}<button class="btn ghost" data-close>Close</button></div></div>`, 'wide evd');
   dlg.scrollTop = 0;
   if ($('#d-sale')) $('#d-sale').onclick = () => { dlg.close(); goSale(); };
   dlg.querySelectorAll('[data-more]').forEach(b => b.onclick = () => eventDetails(b.dataset.more));
@@ -391,7 +392,7 @@ function infoDialog(id){
   const {e, s} = find(id), r = mine(id), can = s.rsvp_open && !s.cancelled && !past(s);
   open(`<h2 id="dt" style="font-size:30px">${esc(e.title)}</h2><p style="margin-top:10px"><b>${longDay(s.starts_at)}, ${times(s)}</b>${s.label ? '<br>' + esc(s.label) : ''}<br>${esc(e.location || 'Location to be announced')}</p>${s.cancelled ? '<p class="msg err">This date is cancelled.</p>' : ''}${r ? `<p class="going" style="margin-top:8px">You’re going: ${people(r)}</p>` : ''}
    <p style="margin-top:12px">${esc(e.summary)}</p>${e.tentative ? '<p class="muted" style="margin-top:8px">This is the planned date and may change.</p>' : ''}${e.sessions.length > 1 || /rain/i.test(e.when_text) ? `<p class="muted" style="margin-top:8px">Full schedule: ${esc(e.when_text)}</p>` : ''}
-   <div class="acts">${can ? `<button class="btn" id="i-go" ${!r && s.spots_left === 0 ? 'disabled' : ''}>${r ? 'Change or cancel' : s.spots_left === 0 ? 'Full' : 'RSVP'}</button>` : ''}${isSale(e) ? '<button class="btn" id="d-sale">Sell, donate or shop</button>' : ''}<button class="btn ghost" data-close>Close</button></div>`);
+   <div class="acts">${can ? `<button class="btn" id="i-go" ${!r && s.spots_left === 0 ? 'disabled' : ''}>${r ? 'Change or cancel' : s.spots_left === 0 ? 'Full' : 'RSVP'}</button>` : ''}${isSale(e) ? `<button class="btn" id="d-sale">${saleLabel()}</button>` : ''}<button class="btn ghost" data-close>Close</button></div>`);
   if ($('#d-sale')) $('#d-sale').onclick = () => { dlg.close(); goSale(); };
   if (can) $('#i-go').onclick = () => rsvpDialog(id);
 }
