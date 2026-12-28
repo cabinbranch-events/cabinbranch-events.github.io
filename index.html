@@ -85,13 +85,15 @@ dialog.evd{padding:0}.epic img{display:block;width:100%;height:230px;object-fit:
 .ev .when{font-weight:600;margin-top:6px}.ev .loc{color:var(--mute)}.ev .sum{margin-top:8px;max-width:66ch}
 .tag{display:inline-block;font-size:15px;color:var(--ink);background:#e7eaec;border-radius:3px;padding:2px 10px;margin:12px 8px 0 0}
 .tag.hid,.tag.pl{background:#8a251b14;color:var(--dark)}
-.muted{color:var(--mute);font-size:16px}
+.muted{color:var(--mute);font-size:16px}.lk{background:none;border:0;padding:0;color:var(--red);font-weight:600;text-decoration:underline}
+#asres:not(:empty){position:fixed;z-index:50;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:center;padding:12px 16px;background:#22262b;color:#fff}#asres p{margin:0}#asres:not(:empty)~footer{padding-bottom:110px}
 .msg{padding:12px 16px;border-radius:4px;margin-top:12px;background:var(--soft);font-weight:600}.msg.err{background:#8a251b14;color:var(--dark)}
 label{display:block;font-weight:600;font-size:16px;margin:16px 0 5px}
 input,textarea,select{width:100%;font-size:17px;min-height:48px;padding:10px 13px;border-radius:4px;border:1px solid #87919a;background:#fff;color:var(--ink)}
 label.ck{display:flex;gap:10px;align-items:center;font-weight:400;min-height:44px;margin:4px 0}label.ck input{width:22px;min-height:22px;height:22px;flex:none}
 .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0 16px}
 .acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}
+dialog:focus{outline:none}
 dialog{border:0;border-radius:12px;padding:30px;width:min(500px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;background:var(--bg);color:var(--ink)}
 dialog.wide{width:min(720px,calc(100vw - 24px))}
 dialog::backdrop{background:#1a0b08b3}
@@ -133,7 +135,7 @@ footer .in{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))
 <div id="notice"></div>
 <div class="title"><h1>Social Events</h1><p>See what’s coming up in Cabin Branch and RSVP.</p></div>
 <div class="subnav"><nav id="nav" aria-label="Social events"></nav></div>
-<main id="main"><p class="band">Loading events…</p></main>
+<div id="asres" role="status"></div><main id="main"><p class="band">Loading events…</p></main>
 <footer class="band"><div class="in">
  <div><h2>On Site Office</h2><p>Toni Szajna, AMS, PCAM<br>22201 Fulmer Avenue<br>Clarksburg, MD 20871<br>Phone: 301-540-6010</p></div>
  <div><h2>Managed By</h2><p>The Management Group Associates, Inc.<br>20440 Century Boulevard, Suite 100<br>Germantown, MD 20874<br>Phone: 301-948-6666</p></div>
@@ -152,6 +154,7 @@ const CONTACT = ''; // Social Committee email shown to residents who need help; 
 const $ = s => document.querySelector(s), main = $('#main'), dlg = $('#dlg'), TZ = 'America/New_York';
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const f = (d, o) => new Intl.DateTimeFormat('en-US', {timeZone: TZ, ...o}).format(new Date(d));
+const clock = d => f(d, {hour:'numeric', minute:'2-digit'});
 const longDay = d => f(d, {weekday:'long', month:'long', day:'numeric'});
 const tba = s => f(s.starts_at, {hour:'2-digit', minute:'2-digit', hourCycle:'h23'}) === '00:00';   // midnight means the time isn’t set yet
 const times = s => { if (tba(s)) return 'time to be announced'; const a = f(s.starts_at, {hour:'numeric', minute:'2-digit'}), b = s.ends_at && f(s.ends_at, {hour:'numeric', minute:'2-digit'}); return !b ? a : a.slice(-2) === b.slice(-2) ? `${a.slice(0,-3)}–${b}` : `${a}–${b}`; };
@@ -186,6 +189,8 @@ const live = () => {
     resetPassword: async (p_email, p_address, p_password) => { const r = await call('reset_password', {p_email, p_address, p_password}); if (r !== 'ok') throw new Error(RESET[r] || RESET.no); },
     signOut: () => sb.auth.signOut({scope:'local'}),
     password: async password => { const {error} = await sb.auth.updateUser({password}); if (error) throw error; },
+    joinWaitlist: (p_session, p_adults, p_kids) => call('waitlist_join', {p_session, p_adults, p_kids}), leaveWaitlist: p_session => call('waitlist_leave', {p_session}), waitlist: p_session => call('admin_waitlist', {p_session}),
+    offer: p_token => call('offer', {p_token}), answerOffer: (p_token, p_yes) => call('offer_answer', {p_token, p_yes}),
     rsvp: (p_session, p_adults, p_kids) => call('rsvp', {p_session, p_adults, p_kids}),
     cancel: p_session => call('cancel', {p_session}),
     mySurveys: () => call('my_surveys'),
@@ -221,6 +226,7 @@ const live = () => {
 let api, events = [], me = null, answers = [], view = 'events', filter = 'all', at = 0, month = '', orgTab = 'events', photos = [], locked = true, urls = {}, shownPhotos = 24, sale = null, saleSub = '', after = null;
 const err = e => FRIENDLY[e?.message] || e?.message || 'Something went wrong. Please try again.';
 const find = id => { for (const e of events) for (const s of e.sessions) if (s.id === id) return {e, s}; return {}; };
+const inLine = id => me?.waitlist?.find(w => w.session_id === id);   // on the waitlist, or being held a spot
 const mine = id => me?.rsvps.find(r => r.session_id === id);
 const past = s => +new Date(s.starts_at) + (tba(s) ? 864e5 : 0) <= Date.now();
 const ended = s => !s.cancelled && !tba(s) && +new Date(s.ends_at || +new Date(s.starts_at) + 72e5) <= Date.now();
@@ -229,7 +235,15 @@ const surveyable = () => events.filter(e => e.published).flatMap(e => e.sessions
 const answered = id => answers.find(a => a.session_id === id);
 const inFilter = (e, s) => filter === 'all' || e.groups.includes('everyone') || (s && e.groups.length > 1 ? filter === (s.adults_only ? 'adults' : 'families') : e.groups.includes(filter));
 
-async function refresh(){ [events, me] = await Promise.all([api.list(), api.me()]); answers = me ? await api.mySurveys() : []; await Promise.all([loadPhotos(), loadSale()]); draw(); }
+async function refresh(){ [events, me] = await Promise.all([api.list(), api.me()]); answers = me ? await api.mySurveys() : []; await Promise.all([loadPhotos(), loadSale()]); if (asResident) residentView(); draw(); }
+// An organizer can look at the site the way residents see it. Only the screen changes, not what they may do.
+let asResident = false; try { asResident = sessionStorage.getItem('as-resident') === '1'; } catch {}
+function residentView(){
+  if (!me?.organizer) { asResident = false; try { sessionStorage.removeItem('as-resident'); } catch {} return; }   // signed out, or somebody else signed in
+  me.organizer = false; events = events.filter(e => e.published); photos = photos.filter(p => p.status === 'approved' || p.mine);
+  if (sale && !sale.visible) sale = sale.coming_soon ? {event_id:sale.event_id, visible:false, day:sale.day, over:sale.over} : null;
+}
+async function setResidentView(on){ asResident = on; try { on ? sessionStorage.setItem('as-resident', '1') : sessionStorage.removeItem('as-resident'); } catch {} view = on ? 'events' : 'org'; address(); await refresh(); scrollTo(0, 0); }
 // the gallery must never keep the events from showing
 async function loadPhotos(){ try { const g = await api.gallery(); photos = g.photos; locked = g.locked; const need = photos.map(p => p.path + '-s.jpg').filter(n => !urls[n]); if (need.length) Object.assign(urls, await api.photoUrls(need)); } catch { photos = []; locked = !me; } }
 async function loadSale(){ try { sale = await api.sale(); } catch { sale = null; } }   // nor may the yard sale
@@ -241,7 +255,7 @@ async function boot(){
 // Counts openings as daily totals (db/13_visits.sql). The browser only remembers today's date, so a device counts as one visitor a day.
 const counted = new Set();
 function count(page){
-  if (!api?.visit || me?.organizer || counted.has(page)) return; counted.add(page);
+  if (!api?.visit || me?.organizer || asResident || counted.has(page)) return; counted.add(page);
   let first = !count.done; count.done = true;
   try { const today = f(new Date(), {dateStyle:'short'}); if (localStorage.getItem('counted') === today) first = false; else localStorage.setItem('counted', today); } catch {}
   Promise.resolve(api.visit(page, matchMedia('(max-width:700px)').matches, first)).catch(() => {});   // never in the visitor's way
@@ -255,6 +269,8 @@ function draw(){
   const waiting = me?.organizer ? photos.filter(p => p.status === 'waiting').length : 0;
   const tabs = [['events','Events'], ...(sale ? [['sale','Yard sale']] : []), ['gallery','Gallery'], ...(me ? [['mine','My RSVPs']] : []), ['surveys','Surveys'], ...(me?.organizer ? [['org','Organizer' + (waiting ? ` (${waiting})` : '')]] : []), ['account', me ? 'Account' : 'Sign in']];
   $('#nav').innerHTML = tabs.map(([k,l]) => `<button id="nav-${k}" data-view="${k}" aria-current="${k === view}">${l}</button>`).join('');
+  $('#asres').innerHTML = asResident ? '<p>You’re seeing the site the way residents do. Anything you sign up for is real.</p><button class="btn" id="as-back">Back to organizer view</button>' : '';
+  if (asResident) $('#as-back').onclick = () => setResidentView(false);
   ({events: eventsPage, sale: salePage, gallery: galleryPage, mine: minePage, surveys: surveysPage, org: orgPage, account: accountPage})[view]();
 }
 $('#nav').onclick = ev => { const v = ev.target.dataset.view; if (!v) return; if (v === 'account' && !me) return authDialog(); view = v; saleSub = ''; address(); draw(); scrollTo(0,0); };
@@ -264,8 +280,13 @@ const saleLabel = () => sale.visible ? 'Sell, donate or shop' : 'Be the first to
 const isSale = e => sale && e.id === sale.event_id;
 const address = () => { try { history.replaceState(null, '', view === 'sale' ? '#yard-sale' + (saleSub ? '/' + saleSub : '') : location.pathname + location.search); } catch {} };
 function goSale(sub = ''){ view = 'sale'; saleSub = sub; address(); draw(); if (!['what-we-take','map'].includes(sub)) scrollTo(0, 0); }
-// links in emails: #yard-sale, #yard-sale/sell, /donate, /cancel, /cancel-pickup, /what-we-take, /map
-function fromLink(){ const m = /^#yard-sale(?:\/([a-z-]*))?$/.exec(location.hash); if (m && sale) goSale(m[1] || ''); }
+// links in emails: #yard-sale, #yard-sale/sell, /donate, /cancel, /cancel-pickup, /what-we-take, /map, #my-rsvps, #spot/<token>
+function fromLink(){
+  const spot = /^#spot\/([0-9a-f-]{36})$/i.exec(location.hash);   // the private link in a "spot opened" email
+  if (spot) { address(); return offerDialog(spot[1]); }
+  if (location.hash === '#my-rsvps') { if (!me) return signInThen(() => { view = 'mine'; draw(); }); view = 'mine'; return draw(); }
+  const m = /^#yard-sale(?:\/([a-z-]*))?$/.exec(location.hash); if (m && sale) goSale(m[1] || '');
+}
 addEventListener('hashchange', fromLink);
 const signInThen = fn => { authDialog(null, 'in'); after = fn; };
 dlg.addEventListener('close', () => { after = null; });
@@ -286,17 +307,20 @@ async function saleScreen(box, ready){
 }
 const salePage = () => saleScreen(main, () => { if (view === 'sale') YardSale.page(saleKit(), saleSub); });
 
+const rsvpLabel = s => { const w = inLine(s.id); return mine(s.id) ? 'Change or cancel' : w?.status === 'offered' ? 'Confirm my spot' : w ? 'Change or leave' : s.spots_left === 0 ? 'Join the waitlist' : 'RSVP'; };
+const byText = (w, s) => +new Date(w.confirm_by) >= +new Date(s.starts_at) ? 'before it starts' : `by ${longDay(w.confirm_by)}, ${clock(w.confirm_by)}`;
+const lineText = (w, s) => w.status === 'offered' ? `A spot is held for you: ${people(w)}. Confirm ${byText(w, s)}.` : `You’re number ${w.place} on the waitlist: ${people(w)}`;
 function dateRow(e, s, named){
-  const r = mine(s.id), left = s.spots_left, taken = s.capacity ? s.capacity - left : 0;
+  const r = mine(s.id), w = inLine(s.id), left = s.spots_left, taken = s.capacity ? s.capacity - left : 0;
   const open = s.rsvp_open && !s.cancelled && !past(s) && e.published;
   let note = '', act = '';
   if (s.cancelled) note = 'Cancelled';
   else if (past(s)) note = r ? 'You RSVP’d for this one' : 'This date has passed';
-  else if (s.rsvp_open && s.capacity) note = left ? `${left} of ${s.capacity} spots left` : 'Full';
-  if (open) act = r ? `<button class="btn ghost" data-rsvp="${s.id}">Change or cancel</button>` : `<button class="btn" data-rsvp="${s.id}" ${left === 0 ? 'disabled' : ''}>${left === 0 ? 'Full' : 'RSVP'}</button>`;
+  else if (s.rsvp_open && s.capacity) note = left ? `${left} of ${s.capacity} spots left` : 'Full' + (s.waiting ? `, ${s.waiting} on the waitlist` : '');
+  if (open) act = r ? `<button class="btn ghost" data-rsvp="${s.id}">Change or cancel</button>` : `<button class="btn ${w?.status === 'waiting' ? 'ghost' : ''}" data-rsvp="${s.id}">${rsvpLabel(s)}</button>`;
   return `<li><div class="day"><small>${f(s.starts_at,{month:'short'})}</small>${f(s.starts_at,{day:'numeric'})}</div>
    <div class="what"><b>${esc(named ? e.title : s.label || f(s.starts_at,{weekday:'long'}))}</b><span>${f(s.starts_at,{weekday:'short'})}, ${times(s)}${named && s.label ? ', ' + esc(s.label) : ''}${note ? '. ' + note : ''}</span>
-   ${r && !s.cancelled && !past(s) ? `<span class="going"><br>You’re going: ${people(r)}</span>` : ''}
+   ${r && !s.cancelled && !past(s) ? `<span class="going"><br>You’re going: ${people(r)}</span>` : w && open ? `<span class="going"><br>${lineText(w, s)}</span>` : ''}
    ${open && s.capacity ? `<div class="bar"><i style="width:${taken / s.capacity * 100}%"></i></div>` : ''}</div>
    <div class="do">${act}</div></li>`;
 }
@@ -403,17 +427,17 @@ function calendar(shown){
 }
 function infoDialog(id){
   const {e, s} = find(id), r = mine(id), can = s.rsvp_open && !s.cancelled && !past(s);
-  open(`<h2 id="dt" style="font-size:30px">${esc(e.title)}</h2><p style="margin-top:10px"><b>${longDay(s.starts_at)}, ${times(s)}</b>${s.label ? '<br>' + esc(s.label) : ''}<br>${esc(e.location || 'Location to be announced')}</p>${s.cancelled ? '<p class="msg err">This date is cancelled.</p>' : ''}${r ? `<p class="going" style="margin-top:8px">You’re going: ${people(r)}</p>` : ''}
+  open(`<h2 id="dt" style="font-size:30px">${esc(e.title)}</h2><p style="margin-top:10px"><b>${longDay(s.starts_at)}, ${times(s)}</b>${s.label ? '<br>' + esc(s.label) : ''}<br>${esc(e.location || 'Location to be announced')}</p>${s.cancelled ? '<p class="msg err">This date is cancelled.</p>' : ''}${r ? `<p class="going" style="margin-top:8px">You’re going: ${people(r)}</p>` : can && inLine(id) ? `<p class="going" style="margin-top:8px">${lineText(inLine(id), s)}</p>` : ''}
    <p style="margin-top:12px">${esc(e.summary)}</p>${e.tentative ? '<p class="muted" style="margin-top:8px">This is the planned date and may change.</p>' : ''}${e.sessions.length > 1 || /rain/i.test(e.when_text) ? `<p class="muted" style="margin-top:8px">Full schedule: ${esc(e.when_text)}</p>` : ''}
-   <div class="acts">${can ? `<button class="btn" id="i-go" ${!r && s.spots_left === 0 ? 'disabled' : ''}>${r ? 'Change or cancel' : s.spots_left === 0 ? 'Full' : 'RSVP'}</button>` : ''}${isSale(e) ? `<button class="btn" id="d-sale">${saleLabel()}</button>` : ''}<button class="btn ghost" data-close>Close</button></div>`);
+   <div class="acts">${can ? `<button class="btn" id="i-go">${rsvpLabel(s)}</button>` : ''}${isSale(e) ? `<button class="btn" id="d-sale">${saleLabel()}</button>` : ''}<button class="btn ghost" data-close>Close</button></div>`);
   if ($('#d-sale')) $('#d-sale').onclick = () => { dlg.close(); goSale(); };
   if (can) $('#i-go').onclick = () => rsvpDialog(id);
 }
 function minePage(){
-  const rows = me.rsvps.map(r => ({...find(r.session_id), r})).filter(x => x.s && x.e.published).sort((a,b) => a.s.starts_at < b.s.starts_at ? -1 : 1), next = rows.filter(x => !past(x.s));
+  const rows = [...me.rsvps, ...(me.waitlist || [])].map(r => ({...find(r.session_id), r})).filter(x => x.s && x.e.published).sort((a,b) => a.s.starts_at < b.s.starts_at ? -1 : 1), next = rows.filter(x => !past(x.s));
   main.innerHTML = `<section class="band"><div class="in"><h2>My RSVPs</h2>${next.length
     ? `<ul class="dates" style="margin-top:12px">${next.map(x => dateRow(x.e, x.s, true)).join('')}</ul>` : `<p style="margin-top:12px">You have no upcoming RSVPs.</p><div class="acts"><button class="btn" id="browse">See events</button></div>`}
-    <p class="muted" style="margin-top:18px">We don’t send reminder emails yet. Open an RSVP to add it to your calendar.</p></div></section>`;
+    <p class="muted" style="margin-top:18px">We email you to confirm your RSVPs, and when a waitlist spot opens for you. We don’t send reminders, so open an RSVP to add it to your calendar.</p></div></section>`;
   if ($('#browse')) $('#browse').onclick = () => { view = 'events'; draw(); };
 }
 function accountPage(){
@@ -422,7 +446,7 @@ function accountPage(){
    <form id="pf"><label for="np">New password (8 or more characters)</label><input id="np" type="password" minlength="8" autocomplete="new-password" required><div id="pm" aria-live="polite"></div>
    <div class="acts"><button class="btn">Change password</button><button type="button" class="btn ghost" id="so">Sign out</button></div></form></div></section>`;
   $('#pf').onsubmit = async ev => { ev.preventDefault(); try { await api.password($('#np').value); $('#np').value = ''; say('#pm', 'Password changed.', 1); } catch(e){ say('#pm', err(e)); } };
-  $('#so').onclick = async () => { await api.signOut(); view = 'events'; address(); refresh(); };
+  $('#so').onclick = async () => { await api.signOut(); asResident = false; view = 'events'; address(); refresh(); };
 }
 const say = (sel, t, ok) => { $(sel).innerHTML = t ? `<p class="msg ${ok ? '' : 'err'}">${esc(t)}</p>` : ''; };
 
@@ -517,44 +541,80 @@ function authDialog(then, mode = 'new', keep = {}, survey){
   }); };
 }
 
-function rsvpDialog(id){
-  const {e, s} = find(id), r = mine(id); if (!s) return;
-  if (!me) return authDialog(id);
-  const n = {adults: r?.adults || 1, kids: r?.kids || 0}, room = Math.min(s.max_party, s.capacity ? s.spots_left + (r ? r.adults + r.kids : 0) : Infinity);
-  const step = (k, l) => `<div class="step"><span id="l-${k}">${l}</span><div role="group" aria-labelledby="l-${k}"><button type="button" id="${k}-less" data-k="${k}" data-d="-1" aria-label="Fewer ${k}">−</button><output id="n-${k}">${n[k]}</output><button type="button" id="${k}-more" data-k="${k}" data-d="1" aria-label="More ${k}">+</button></div></div>`;
-  open(`<h2 id="dt" style="font-size:30px">${r ? 'Your RSVP' : 'Who’s coming?'}</h2><p style="margin-top:8px"><b>${esc(e.title)}${s.label ? ', ' + esc(s.label) : ''}</b><br>${longDay(s.starts_at)}, ${times(s)}<br>${esc(e.location)}</p>
-   ${step('adults','Adults')}${s.adults_only ? '' : step('kids','Kids')}
-   <p class="muted">${s.adults_only ? 'This date is for adults only. ' : ''}Count everyone from your household, including yourself.</p><div id="rm" aria-live="polite"></div>
-   <div class="acts"><button class="btn" id="save">${r ? 'Save changes' : 'Confirm RSVP'}</button>${r ? '<button class="btn warn" id="cx">Cancel my RSVP</button>' : ''}<button class="btn ghost" data-close>Close</button></div>${r ? `<p style="margin-top:14px">${calLinks(e,s)}</p>` : ''}`);
+const step = (n, k, l) => `<div class="step"><span id="l-${k}">${l}</span><div role="group" aria-labelledby="l-${k}"><button type="button" id="${k}-less" data-k="${k}" data-d="-1" aria-label="Fewer ${k}">−</button><output id="n-${k}">${n[k]}</output><button type="button" id="${k}-more" data-k="${k}" data-d="1" aria-label="More ${k}">+</button></div></div>`;
+const steps = (n, s) => step(n, 'adults', 'Adults') + (s.adults_only ? '' : step(n, 'kids', 'Kids'));
+function bindSteps(n, room){
   const paint = () => { for (const k of ['adults','kids']) if ($('#n-' + k)) { $('#n-' + k).textContent = n[k]; $(`#${k}-less`).disabled = n[k] <= (k === 'adults' ? 1 : 0); $(`#${k}-more`).disabled = n.adults + n.kids >= room; } };
-  paint(); bindCal(e, s);
-  dlg.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { n[b.dataset.k] += +b.dataset.d; paint(); });
+  paint(); dlg.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { n[b.dataset.k] += +b.dataset.d; paint(); });
+}
+const about = (e, s) => `<p style="margin-top:8px"><b>${esc(e.title)}${s.label ? ', ' + esc(s.label) : ''}</b><br>${longDay(s.starts_at)}, ${times(s)}<br>${esc(e.location)}</p>`;
+function rsvpDialog(id, line){
+  const {e, s} = find(id), r = mine(id), w = !r && inLine(id); if (!s) return;
+  if (!me) return authDialog(id);
+  if (w?.status === 'offered') return offerDialog(w.token);
+  if (!r && s.capacity && (w || line || s.spots_left === 0)) return waitDialog(id);
+  const n = {adults: r?.adults || 1, kids: r?.kids || 0}, room = Math.min(s.max_party, s.capacity ? s.spots_left + (r ? r.adults + r.kids : 0) : Infinity);
+  open(`<h2 id="dt" style="font-size:30px">${r ? 'Your RSVP' : 'Who’s coming?'}</h2>${about(e, s)}
+   ${steps(n, s)}
+   <p class="muted">${s.adults_only ? 'This date is for adults only. ' : ''}Count everyone from your household, including yourself.</p>${!r && s.capacity && room < Math.min(s.max_party, s.capacity) ? `<p style="margin-top:10px">${s.spots_left === 1 ? 'Only 1 spot is' : `Only ${s.spots_left} spots are`} left. <button type="button" class="lk" id="more">Need more? Join the waitlist</button></p>` : ''}<div id="rm" aria-live="polite"></div>
+   <div class="acts"><button class="btn" id="save">${r ? 'Save changes' : 'Confirm RSVP'}</button>${r ? '<button class="btn warn" id="cx">Cancel my RSVP</button>' : ''}<button class="btn ghost" data-close>Close</button></div>${r ? `<p style="margin-top:14px">${calLinks(e,s)}</p>` : ''}`);
+  bindSteps(n, room); bindCal(e, s);
+  if ($('#more')) $('#more').onclick = () => rsvpDialog(id, true);
   $('#save').onclick = ev => busy(ev.target, '#rm', async () => { try { await api.rsvp(id, n.adults, n.kids); } catch(x){ await refresh(); throw x; } await refresh(); doneDialog(id); });
   if (r) $('#cx').onclick = ev => { if (ev.target.dataset.sure) return busy(ev.target, '#rm', async () => { await api.cancel(id); await refresh(); dlg.close(); }); ev.target.dataset.sure = 1; ev.target.textContent = 'Yes, give up my spot'; };
 }
 function doneDialog(id){
   const {e, s} = find(id), r = mine(id);
   open(`<h2 id="dt" style="font-size:30px">You’re on the list</h2><p style="margin-top:10px"><b>${esc(e.title)}</b><br>${longDay(s.starts_at)}, ${times(s)}<br>${esc(e.location)}<br>${people(r)}</p>
-   <p style="margin-top:12px">We don’t send emails yet, so add it to your calendar. If plans change, cancel under My RSVPs so a neighbor can have the spot.</p><p style="margin-top:12px">${calLinks(e,s)}</p><div class="acts"><button class="btn" data-close>Done</button></div>`);
+   <p style="margin-top:12px">We’ll email a confirmation to ${esc(me.email)} in a few minutes. If plans change, cancel under My RSVPs so a neighbor can have the spot.</p><p style="margin-top:12px">${calLinks(e,s)}</p><div class="acts"><button class="btn" data-close>Done</button></div>`);
   bindCal(e, s);
+}
+function waitDialog(id){
+  const {e, s} = find(id), w = inLine(id), n = {adults: w?.adults || 1, kids: w?.kids || 0};
+  open(`<h2 id="dt" style="font-size:30px">${w ? 'You’re on the waitlist' : 'Join the waitlist'}</h2>${about(e, s)}
+   <p style="margin-top:12px">${w ? `You’re number ${w.place} in line. ` : s.spots_left ? '' : 'This date is full. '}If ${s.spots_left ? 'enough spots open' : 'a spot opens'}, we’ll email ${esc(me.email)} and hold it for you for up to 48 hours while you confirm.</p>
+   ${steps(n, s)}<p class="muted">${s.adults_only ? 'This date is for adults only. ' : ''}Count everyone from your household, including yourself.</p><div id="rm" aria-live="polite"></div>
+   <div class="acts"><button class="btn" id="join">${w ? 'Save changes' : 'Join the waitlist'}</button>${w ? '<button class="btn warn" id="leave">Leave the waitlist</button>' : ''}<button class="btn ghost" data-close>Close</button></div>`);
+  bindSteps(n, Math.min(s.max_party, s.capacity));
+  $('#join').onclick = ev => busy(ev.target, '#rm', async () => { try { await api.joinWaitlist(id, n.adults, n.kids); } catch(x){ await refresh(); throw x; } await refresh();
+    const now = inLine(id); open(`<h2 id="dt" style="font-size:30px">You’re on the waitlist</h2>${about(e, s)}<p style="margin-top:12px">You’re number ${now.place} in line, for ${people(now)}. If a spot opens, we’ll email ${esc(me.email)} and hold it for up to 48 hours while you confirm. You can leave the waitlist any time under My RSVPs.</p><div class="acts"><button class="btn" data-close>Done</button></div>`); });
+  if (w) $('#leave').onclick = ev => busy(ev.target, '#rm', async () => { await api.leaveWaitlist(id); await refresh(); dlg.close(); });
+}
+// Answers a held spot. Opened from the email without signing in, or from the page.
+async function offerDialog(token){
+  open('<h2 id="dt" style="font-size:30px">Your spot</h2><div id="of"><p style="margin-top:10px">Loading…</p></div>');
+  const shut = '<button class="btn ghost" data-close>Close</button>', show = (title, html) => open(`<h2 id="dt" style="font-size:30px">${title}</h2>${html}`);
+  let o; try { o = await api.offer(token); } catch(x){ return show('Your spot', `<p class="msg err">${esc(err(x))}</p><div class="acts">${shut}</div>`); }
+  if (!o) return show('This link doesn’t work', `<p style="margin-top:10px">Please open the button in your latest email again.</p><div class="acts">${shut}</div>`);
+  const end = state => {
+    if (state === 'confirmed') { show('You’re on the list', `${about(o, o)}<p style="margin-top:6px">${people(o)}</p><p style="margin-top:12px">Your spot is confirmed. If plans change, cancel under My RSVPs so a neighbor can have it.</p><p style="margin-top:12px">${calLinks(o, o)}</p><div class="acts"><button class="btn" data-close>Done</button></div>`); return bindCal(o, o); }
+    const [t, x] = {declined:['Thank you for telling us','We’ll offer the spot to the next neighbor on the waitlist.'], cancelled:['This date is cancelled','We’re sorry, this one isn’t happening.'], expired:['This spot is no longer held','The time to confirm has passed. You can RSVP or join the waitlist again if there’s still time.']}[state] || ['This spot is no longer held','Please look at the event for what’s open now.'];
+    show(t, `${about(o, o)}<p style="margin-top:12px">${x}</p><div class="acts">${shut}</div>`);
+  };
+  if (o.state !== 'offered') return end(o.state);
+  show('A spot opened for you', `${about(o, o)}<p style="margin-top:6px"><b>${people(o)}</b></p><p style="margin-top:12px">Please confirm ${byText(o, o)}. ${+new Date(o.confirm_by) >= +new Date(o.starts_at) ? 'The spot is yours until then.' : 'After that, it goes to the next neighbor.'}</p><div id="rm" aria-live="polite"></div>
+   <div class="acts"><button class="btn" id="yes">Confirm my spot</button><button class="btn warn" id="no">I can’t come</button>${shut}</div>`);
+  const answer = yes => ev => busy(ev.target, '#rm', async () => { const state = await api.answerOffer(token, yes); await refresh(); end(state); });
+  $('#yes').onclick = answer(true); $('#no').onclick = answer(false);
 }
 const stamp = d => new Date(d).toISOString().replace(/[-:]|\.\d+/g, '');
 const endOf = s => s.ends_at || new Date(+new Date(s.starts_at) + 36e5);
-const calLinks = (e, s) => `<a style="color:var(--red)" target="_blank" rel="noopener" href="https://calendar.google.com/calendar/render?${esc(new URLSearchParams({action:'TEMPLATE', text:e.title, dates:stamp(s.starts_at) + '/' + stamp(endOf(s)), location:e.location, details:s.label}))}">Add to Google Calendar</a>${window.PORTAL_PREVIEW ? '' : ' or <a style="color:var(--red)" href="#" id="ics">Apple or Outlook calendar</a>'}`;
+const calLinks = (e, s) => `<a style="color:var(--red)" target="_blank" rel="noopener" href="https://calendar.google.com/calendar/render?${esc(new URLSearchParams({action:'TEMPLATE', text:e.title, dates:stamp(s.starts_at) + '/' + stamp(endOf(s)), location:e.location, details:s.label || ''}))}">Add to Google Calendar</a>${window.PORTAL_PREVIEW ? '' : ' or <a style="color:var(--red)" href="#" id="ics">Apple or Outlook calendar</a>'}`;
 function bindCal(e, s){ if ($('#ics')) $('#ics').onclick = ev => { ev.preventDefault(); const t = v => String(v).replace(/[\\;,]/g, '\\$&').replace(/\n/g, '\\n');
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Cabin Branch//Events//EN','BEGIN:VEVENT','UID:' + s.id + '@cabin-branch-events','DTSTAMP:' + stamp(new Date()),'DTSTART:' + stamp(s.starts_at),'DTEND:' + stamp(endOf(s)),'SUMMARY:' + t(e.title),'LOCATION:' + t(e.location),'DESCRIPTION:' + t(s.label),'END:VEVENT','END:VCALENDAR',''].join('\r\n')], {type:'text/calendar'})); a.download = e.slug + '.ics'; a.click(); }; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Cabin Branch//Events//EN','BEGIN:VEVENT','UID:' + (s.id || s.session_id) + '@cabin-branch-events','DTSTAMP:' + stamp(new Date()),'DTSTART:' + stamp(s.starts_at),'DTEND:' + stamp(endOf(s)),'SUMMARY:' + t(e.title),'LOCATION:' + t(e.location),'DESCRIPTION:' + t(s.label),'END:VEVENT','END:VCALENDAR',''].join('\r\n')], {type:'text/calendar'})); a.download = (e.slug || 'event') + '.ics'; a.click(); }; }
 
 // ---------- organizer ----------
 function orgPage(){
-  main.innerHTML = `<section class="band"><div class="in"><h2>Organizer</h2><p class="muted" style="margin-top:6px">Only you can see this page.</p>
+  main.innerHTML = `<section class="band"><div class="in"><h2>Organizer</h2><p class="muted" style="margin-top:6px">Only you can see this page.</p><div class="acts"><button class="btn ghost" id="as-res">See the site as a resident</button></div>
    <div class="chips">${[['events','Events and sign-ups'],['photos',`Photos${photos.some(p => p.status === 'waiting') ? ` (${photos.filter(p => p.status === 'waiting').length} to approve)` : ''}`],...(sale ? [['sale','Yard sale']] : []),['people','Residents'],['visits','Visitors']].map(([k,l]) => `<button id="org-${k}" data-org="${k}" aria-pressed="${k === orgTab}">${l}</button>`).join('')}</div><div id="ob"></div></div></section>`;
+  $('#as-res').onclick = () => setResidentView(true);
   if (orgTab === 'people') return peopleTab();
   if (orgTab === 'visits') return visitsTab();
   if (orgTab === 'photos') return photosTab();
   if (orgTab === 'sale' && sale) return saleScreen($('#ob'), () => { if (view === 'org' && orgTab === 'sale') YardSale.organizer(saleKit()); });
   $('#ob').innerHTML = `<div class="acts"><button class="btn" id="newev">Add an event</button></div>${events.map(e => `<article class="ev" style="border-top:1px solid var(--line);padding-top:16px;margin-top:16px"><h3>${esc(e.title)}</h3><p class="when">${esc(e.when_text)}</p>
     <span class="tag ${e.published ? '' : 'hid'}">${e.published ? 'Residents can see this' : 'Hidden from residents'}</span>
-    ${e.sessions.length ? `<ul class="dates">${e.sessions.map(s => `<li><div class="day"><small>${f(s.starts_at,{month:'short'})}</small>${f(s.starts_at,{day:'numeric'})}</div><div class="what"><b>${esc(s.label || f(s.starts_at,{weekday:'long'}))}</b><span>${times(s)}. ${s.cancelled ? 'Cancelled' : s.rsvp_open ? 'RSVP open' : 'RSVP not open'}${s.capacity ? `. ${s.capacity - s.spots_left} of ${s.capacity} taken` : ''}</span></div><div class="do acts" style="margin:0">${ended(s) ? `<button class="btn" data-res="${s.id}">Survey answers</button>` : ''}<button class="btn ${ended(s) ? 'ghost' : ''}" data-who="${s.id}">Who’s coming</button><button class="btn ghost" data-date="${s.id}">Edit date</button></div></li>`).join('')}</ul>` : ''}
+    ${e.sessions.length ? `<ul class="dates">${e.sessions.map(s => `<li><div class="day"><small>${f(s.starts_at,{month:'short'})}</small>${f(s.starts_at,{day:'numeric'})}</div><div class="what"><b>${esc(s.label || f(s.starts_at,{weekday:'long'}))}</b><span>${times(s)}. ${s.cancelled ? 'Cancelled' : s.rsvp_open ? 'RSVP open' : 'RSVP not open'}${s.capacity ? `. ${s.capacity - s.spots_left} of ${s.capacity} taken${s.waiting ? `, ${s.waiting} on the waitlist` : ''}` : ''}</span></div><div class="do acts" style="margin:0">${ended(s) ? `<button class="btn" data-res="${s.id}">Survey answers</button>` : ''}<button class="btn ${ended(s) ? 'ghost' : ''}" data-who="${s.id}">Who’s coming</button><button class="btn ghost" data-date="${s.id}">Edit date</button></div></li>`).join('')}</ul>` : ''}
     <div class="acts"><button class="btn ghost" data-ev="${e.id}">Edit event</button><button class="btn ghost" data-add="${e.id}">Add a date</button></div></article>`).join('')}`;
 }
 async function peopleTab(){
@@ -583,9 +643,11 @@ async function whoDialog(id){
   const {e, s} = find(id);
   open(`<h2 id="dt" style="font-size:30px">Who’s coming</h2><p style="margin-top:6px">${esc(e.title)}, ${longDay(s.starts_at)}</p><div id="wb"><p>Loading…</p></div><div class="acts"><button class="btn" id="copy" disabled>Copy list for a spreadsheet</button><button class="btn ghost" data-close>Close</button></div><div id="wm" aria-live="polite"></div>`, true);
   try {
-    const a = await api.attendees(id), sum = k => a.reduce((t, r) => t + r[k], 0); if (!$('#wb')) return;
+    const [a, w] = await Promise.all([api.attendees(id), api.waitlist(id)]), sum = k => a.reduce((t, r) => t + r[k], 0); if (!$('#wb')) return;
     $('#wb').innerHTML = a.length ? `<p style="margin-top:8px"><b>${sum('adults') + sum('kids')} people</b> from ${a.length} RSVP${a.length > 1 ? 's' : ''} (${sum('adults')} adults, ${sum('kids')} kids)</p>
      <table class="stack"><thead><tr><th>Name</th><th>Adults</th><th>Kids</th><th>Address</th><th>Email</th></tr></thead><tbody>${a.map(r => `<tr><td data-l="Name"><b>${esc(r.name)}</b></td><td data-l="Adults">${r.adults}</td><td data-l="Kids">${r.kids}</td><td data-l="Address">${esc(r.address)}</td><td data-l="Email">${esc(r.email)}</td></tr>`).join('')}</tbody></table>` : '<p style="margin-top:8px">No RSVPs yet.</p>';
+    if (w.length) $('#wb').innerHTML += `<h3 style="margin-top:24px">Waitlist</h3><p class="muted">Spots are offered by email automatically, so there’s nothing for you to do. Held spots count as taken.</p>
+     <table class="stack"><thead><tr><th>Name</th><th>People</th><th>Status</th><th>Email</th></tr></thead><tbody>${w.map(r => `<tr><td data-l="Name"><b>${esc(r.name)}</b></td><td data-l="People">${people(r)}</td><td data-l="Status">${r.status === 'offered' ? `Spot held until ${f(r.confirm_by,{month:'short',day:'numeric'})}, ${clock(r.confirm_by)}` : 'Waiting'}</td><td data-l="Email">${esc(r.email)}</td></tr>`).join('')}</tbody></table>`;
     // a leading = + - @ would run as a formula once pasted into a spreadsheet
     const cell = v => String(v).replace(/[\t\r\n]/g, ' ').replace(/^[=+\-@]/, "'$&");
     $('#copy').disabled = !a.length; $('#copy').onclick = async () => { try { await navigator.clipboard.writeText([['Name','Adults','Kids','Address','Email'], ...a.map(r => [r.name, r.adults, r.kids, r.address, r.email])].map(r => r.map(cell).join('\t')).join('\n')); say('#wm', 'Copied. Paste it into Google Sheets or Excel.', 1); } catch { say('#wm', 'Copying was blocked. Select the table and copy it instead.'); } };
@@ -603,7 +665,7 @@ function sessionDialog(e, s = {label:'', capacity:'', max_party:10}){
   open(`<h2 id="dt" style="font-size:30px">${s.id ? 'Edit date' : 'Add a date'}</h2><p style="margin-top:6px">${esc(e.title)}</p><form id="sf"><div class="two"><div><label for="s-a">Starts</label><input id="s-a" type="datetime-local" required value="${local(s.starts_at)}"></div><div><label for="s-b">Ends</label><input id="s-b" type="datetime-local" value="${local(s.ends_at)}"></div>
    <div><label for="s-c">Total spots (empty for no limit)</label><input id="s-c" type="number" min="1" value="${esc(s.capacity)}"></div><div><label for="s-m">Most people per household</label><input id="s-m" type="number" min="1" max="50" required value="${esc(s.max_party)}"></div></div>
    <label for="s-l">Short label</label><input id="s-l" value="${esc(s.label)}" placeholder="Family Zumba">${ck('s-o','Adults only',s.adults_only)}${ck('s-r','RSVP is open',s.rsvp_open)}${s.id ? ck('s-x','This date is cancelled',s.cancelled) : ''}
-   ${s.id ? '<p class="muted">People who already RSVP’d are not told about changes, because the site doesn’t send emails yet. “Who’s coming” has their addresses.</p>' : ''}<div id="sm" aria-live="polite"></div><div class="acts"><button class="btn" id="ss">Save</button><button type="button" class="btn ghost" data-close>Cancel</button></div></form>`, true);
+   ${s.id ? '<p class="muted">People who already RSVP’d are not emailed about changes to the date. “Who’s coming” has their addresses.</p>' : ''}<div id="sm" aria-live="polite"></div><div class="acts"><button class="btn" id="ss">Save</button><button type="button" class="btn ghost" data-close>Cancel</button></div></form>`, true);
   $('#sf').onsubmit = ev => { ev.preventDefault(); busy($('#ss'), '#sm', async () => { await api.saveSession({id:s.id, event_id:e.id, start:$('#s-a').value, end:$('#s-b').value, capacity:$('#s-c').value, max_party:$('#s-m').value, label:$('#s-l').value, adults_only:$('#s-o').checked, rsvp_open:$('#s-r').checked, cancelled:!!$('#s-x')?.checked}); await refresh(); dlg.close(); }); };
 }
 main.onclick = async ev => {
