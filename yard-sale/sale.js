@@ -132,18 +132,11 @@ function home(){
 
 // ---------- shoppers' map ----------
 function mapPart(){
-  return `<section class="band alt" id="map-part"><div class="in" style="max-width:1400px"><h2>Yard sale map</h2>${S().map_public ? '<p class="sub">Tap a home to see what’s for sale.</p>' : `<p class="sub">Only you can see this map for now. Shoppers see it once it’s turned on.${S().visible ? '' : ' It includes 5 made-up homes, 101 Sample Lane to 505 Test Terrace, so you can try it. They disappear when you switch residents to the full page.'}</p>`}
+  return `<section class="band alt" id="map-part"><div class="in" style="max-width:1400px"><h2>Yard sale map</h2>${S().map_public ? '<p class="sub">Tap a home to see what’s for sale.</p>' : `<p class="sub">Only you can see this map for now. Shoppers see it once it’s turned on.</p>`}
    <div class="ys-tools"><div><label for="ys-q">Search for an item</label><input id="ys-q" type="search" placeholder="bike, crib, LEGO" value="${esc(find)}"></div><button class="btn" id="ys-r">Build my route</button></div>
    <div class="ys-filter" id="ys-cats" role="group" aria-label="Show only"></div><div id="ys-route"></div>
    <div class="ys-duo"><div class="ys-map" id="ys-map" role="region" aria-label="Map of the yard sales"></div><div class="ys-side" id="ys-side" aria-live="polite"><p style="padding:16px 0">Loading the homes…</p></div></div>
    <div id="ys-pics"></div></div></section>`;
-}
-// made-up homes for the organizer, until residents get the full page
-async function samples(){
-  if (S().visible || !C.me()?.organizer) return [];
-  try { if (!window.YARD_SALE_SAMPLES) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'yard-sale/samples/homes.js'; s.onload = ok; s.onerror = no; document.head.append(s); }); } catch { return []; }
-  window.YARD_SALE_SAMPLES.forEach(h => h.photos.forEach(p => { pics[p + '.jpg'] = pics[p + '-s.jpg'] = p.replace('sample/', 'yard-sale/samples/') + '.svg'; }));
-  return window.YARD_SALE_SAMPLES;
 }
 async function startMap(){
   map = draw($('#ys-map')); marks = L.layerGroup().addTo(map); routeLayer = L.layerGroup().addTo(map);
@@ -151,7 +144,7 @@ async function startMap(){
   map.on('click', ev => { if (!picking) return; picking = false; $('#ys-map').classList.remove('picking'); start = {lat:ev.latlng.lat, lng:ev.latlng.lng, label:'The spot you picked'}; build(); });
   $('#ys-q').oninput = ev => { find = ev.target.value; order = null; paint(); };
   $('#ys-r').onclick = () => { routing = true; routePanel(); $('#ys-from').focus(); };
-  try { homes = await C.api.saleList(); const need = homes.flatMap(h => h.photos.map(p => p + '-s.jpg')).filter(n => !pics[n]); if (need.length) Object.assign(pics, await C.api.salePhotoUrls(need)); homes = homes.concat(await samples()); }
+  try { homes = await C.api.saleList(); const need = homes.flatMap(h => h.photos.map(p => p + '-s.jpg')).filter(n => !pics[n]); if (need.length) Object.assign(pics, await C.api.salePhotoUrls(need)); }
   catch(e){ if (map === mine) $('#ys-side').innerHTML = `<p class="msg err">The homes could not load. ${esc(C.err(e))}</p>`; return; }
   if (map !== mine) return;
   picks = new Set([...picks].filter(id => homes.some(h => h.id === id)));
