@@ -120,11 +120,18 @@ function home(){
 
 // ---------- shoppers' map ----------
 function mapPart(){
-  return `<section class="band alt" id="map-part"><div class="in" style="max-width:1400px"><h2>Yard sale map</h2>${S().map_public ? '<p class="sub">Tap a home to see what’s for sale.</p>' : '<p class="sub">Only you can see this map for now. Shoppers see it once it’s turned on.</p>'}
+  return `<section class="band alt" id="map-part"><div class="in" style="max-width:1400px"><h2>Yard sale map</h2>${S().map_public ? '<p class="sub">Tap a home to see what’s for sale.</p>' : `<p class="sub">Only you can see this map for now. Shoppers see it once it’s turned on.${S().visible ? '' : ' It includes 5 made-up homes, 101 Sample Lane to 505 Test Terrace, so you can try it. They disappear when you switch residents to the full page.'}</p>`}
    <div class="ys-tools"><div><label for="ys-q">Search for an item</label><input id="ys-q" type="search" placeholder="bike, crib, LEGO" value="${esc(find)}"></div><button class="btn ghost" id="ys-fav" aria-pressed="${favOnly}"></button><button class="btn" id="ys-r">Build my route</button></div>
    <div class="ys-filter" id="ys-cats" role="group" aria-label="Show only"></div><div id="ys-route"></div>
    <div class="ys-duo"><div class="ys-map" id="ys-map" role="region" aria-label="Map of the yard sales"></div><div class="ys-side" id="ys-side" aria-live="polite"><p style="padding:16px 0">Loading the homes…</p></div></div>
    <div id="ys-pics"></div></div></section>`;
+}
+// made-up homes for the organizer, until residents get the full page
+async function samples(){
+  if (S().visible || !C.me()?.organizer) return [];
+  try { if (!window.YARD_SALE_SAMPLES) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'yard-sale/samples/homes.js'; s.onload = ok; s.onerror = no; document.head.append(s); }); } catch { return []; }
+  window.YARD_SALE_SAMPLES.forEach(h => h.photos.forEach(p => { pics[p + '.jpg'] = pics[p + '-s.jpg'] = p.replace('sample/', 'yard-sale/samples/') + '.svg'; }));
+  return window.YARD_SALE_SAMPLES;
 }
 async function startMap(){
   map = draw($('#ys-map')); marks = L.layerGroup().addTo(map); routeLayer = L.layerGroup().addTo(map);
@@ -133,7 +140,7 @@ async function startMap(){
   $('#ys-q').oninput = ev => { find = ev.target.value; order = null; paint(); };
   $('#ys-fav').onclick = () => { favOnly = !favOnly; order = null; paint(); };
   $('#ys-r').onclick = () => { routing = true; routePanel(); $('#ys-from').focus(); };
-  try { homes = await C.api.saleList(); const need = homes.flatMap(h => h.photos.map(p => p + '-s.jpg')).filter(n => !pics[n]); if (need.length) Object.assign(pics, await C.api.salePhotoUrls(need)); }
+  try { homes = await C.api.saleList(); const need = homes.flatMap(h => h.photos.map(p => p + '-s.jpg')).filter(n => !pics[n]); if (need.length) Object.assign(pics, await C.api.salePhotoUrls(need)); homes = homes.concat(await samples()); }
   catch(e){ if (map === mine) $('#ys-side').innerHTML = `<p class="msg err">The homes could not load. ${esc(C.err(e))}</p>`; return; }
   if (map !== mine) return;
   favs = new Set([...favs].filter(id => homes.some(h => h.id === id)));
@@ -156,14 +163,38 @@ function paint(){
   $('#ys-side').innerHTML = !homes.length ? '<p style="padding:16px 0">No homes have signed up yet.</p>' : !list.length ? `<p style="padding:16px 0">${favOnly && !favs.size ? 'Tap a heart to save a home here.' : 'No homes match. Try another word or filter.'}</p><button class="btn ghost" id="ys-clear">Show all homes</button>`
     : `<p style="padding:14px 0 6px" class="muted">${order ? `Your route, ${seq.length} stop${seq.length > 1 ? 's' : ''}` : `${list.length} home${list.length > 1 ? 's' : ''}`}</p><ul class="ys-list">${seq.map((h, i) => `<li>${order ? `<span class="ys-num">${i + 1}</span>` : '<span></span>'}<button class="go" data-home="${h.id}"><b>${esc(h.address)}</b><small>${hours(h)}. ${esc(h.featured.concat(h.categories).slice(0, 4).join(', '))}</small></button><button class="ys-heart" data-heart="${h.id}" aria-pressed="${favs.has(h.id)}" aria-label="Save ${esc(h.address)} to my favorites">${favs.has(h.id) ? '♥' : '♡'}</button></li>`).join('')}</ul>`;
   if ($('#ys-clear')) $('#ys-clear').onclick = () => { find = ''; $('#ys-q').value = ''; cats.clear(); favOnly = false; paint(); };
-  const shots = list.flatMap(h => h.photos.map(p => [h, pics[p + '-s.jpg']])).filter(x => x[1]);
-  $('#ys-pics').innerHTML = shots.length ? `<h3 style="margin:32px 0 14px">Photos from the sellers</h3><div class="pics">${shots.map(([h, u]) => `<button type="button" class="pic" data-home="${h.id}"><img src="${esc(u)}" alt="Items for sale at ${esc(h.address)}" loading="lazy"><span class="pt"><b>${esc(h.address)}</b><small>${esc(h.featured[0] || h.categories[0])}</small></span></button>`).join('')}</div>` : '';
+  const album = seq.filter(h => h.photos.some(p => pics[p + '-s.jpg']));
+  $('#ys-pics').innerHTML = album.length ? `<h3 style="margin:32px 0 14px">Photos from the sellers</h3><div class="pics">${album.map(h => { const n = h.photos.filter(p => pics[p + '-s.jpg']); return `<button type="button" class="pic" data-album="${h.id}"><img src="${esc(pics[n[0] + '-s.jpg'])}" alt="Items for sale at ${esc(h.address)}" loading="lazy"><span class="pt"><b>${esc(h.address)}</b><small>${n.length} photo${n.length > 1 ? 's' : ''}. ${esc(h.featured[0] || h.categories[0])}</small></span></button>`; }).join('')}</div>` : '';
   const box = $('#map-part');
   box.querySelectorAll('[data-home]').forEach(b => b.onclick = () => house(b.dataset.home));
+  box.querySelectorAll('[data-album]').forEach(b => b.onclick = () => viewer(album, b.dataset.album));
   box.querySelectorAll('[data-heart]').forEach(b => b.onclick = () => { const id = b.dataset.heart; heart(id); if (favOnly) order = null; paint(); box.querySelector(`[data-heart="${id}"]`)?.focus({preventScroll:true}); });
   if (routing) routePanel();
 }
 const mapsTo = a => a + ', Clarksburg, MD 20871';
+// every home's photos in one row: swiping past a home's last photo goes on to the next address
+function viewer(album, id){
+  const all = album.flatMap(h => h.photos.filter(p => pics[p + '-s.jpg']).map((p, i, l) => ({h, p, i, n:l.length}))); let now = -1;
+  C.open(`<div aria-live="polite"><h2 id="dt" style="font-size:28px"></h2><p class="muted" id="v-n"></p></div><div class="ys-strip" id="v-s" tabindex="0" role="group" aria-label="Photos. Swipe or use the arrow keys.">${all.map(x => `<img src="${esc(pics[x.p + '.jpg'] || pics[x.p + '-s.jpg'])}" alt="Items for sale at ${esc(x.h.address)}, photo ${x.i + 1}" loading="lazy">`).join('')}</div>
+   <div class="ys-turn"><button class="btn ghost" id="v-b"></button><button class="btn ghost" id="v-f"></button></div><div class="acts"><button class="btn" id="v-h">See what this home is selling</button><button class="btn ghost" data-close>Close</button></div>`, 'wide');
+  const strip = $('#v-s'), to = (i, how) => strip.scrollTo({left:i * strip.clientWidth, behavior:how});
+  const turn = d => { const i = Math.min(all.length - 1, Math.max(0, now + d)); show(i); to(i, matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'); };
+  let moving = 0;   // while a button's own scroll runs, in-between positions don't count
+  async function show(i){
+    if (i === now) return; now = i; const x = all[i], next = all[i + 1], prev = all[i - 1];
+    $('#dt').textContent = x.h.address; $('#v-n').textContent = `Photo ${x.i + 1} of ${x.n}`;
+    $('#v-b').textContent = prev && prev.h !== x.h ? '‹ Previous address' : '‹ Previous'; $('#v-f').textContent = next && next.h !== x.h ? 'Next address ›' : 'Next ›'; $('#v-b').disabled = !prev; $('#v-f').disabled = !next;
+    const near = [i, i + 1, i - 1].filter(k => all[k]), need = near.map(k => all[k].p + '.jpg').filter(n => !pics[n]);
+    try { if (need.length) Object.assign(pics, await C.api.salePhotoUrls(need)); } catch { return; }   // the small photos are already showing
+    near.forEach(k => { const u = pics[all[k].p + '.jpg'], im = strip.children[k]; if (!u || im.dataset.big) return; im.dataset.big = 1; const n = new Image(); n.onload = () => { im.src = u; }; n.src = u; });
+  }
+  strip.onscroll = () => { if (Date.now() > moving && strip.isConnected && strip.clientWidth) show(Math.min(all.length - 1, Math.max(0, Math.round(strip.scrollLeft / strip.clientWidth)))); };
+  strip.onscrollend = () => { moving = 0; strip.onscroll?.(); };
+  $('#v-b').onclick = () => { moving = Date.now() + 700; turn(-1); }; $('#v-f').onclick = () => { moving = Date.now() + 700; turn(1); };
+  strip.onkeydown = ev => { const d = {ArrowLeft:-1, ArrowRight:1}[ev.key]; if (d) { ev.preventDefault(); moving = Date.now() + 700; turn(d); } };
+  $('#v-h').onclick = () => house(all[now].h.id);
+  const first = all.findIndex(x => x.h.id === id); show(first); to(first, 'instant'); strip.focus({preventScroll:true});
+}
 async function house(id){
   const h = homes.find(x => x.id === id); if (!h) return;
   C.open(`<h2 id="dt" style="font-size:30px">${esc(h.address)}</h2><p style="margin-top:8px"><b>${hours(h)}</b><br>${esc(PLACES[h.place])}${h.directions ? '. ' + esc(h.directions) : ''}</p>
@@ -299,7 +330,7 @@ function cancelPickupDialog(){
 // ---------- organizer ----------
 async function organizer(ctx){
   C = ctx; ({$, esc} = C); stop(); const ob = $('#ob'), s = S(); ob.innerHTML = '<p>Loading…</p>'; let a;
-  try { a = await C.api.adminSale(); } catch(e){ ob.innerHTML = `<p class="msg err">${esc(C.err(e))}</p>`; return; }
+  try { a = await C.api.adminSale(); a.notify ||= []; } catch(e){ ob.innerHTML = `<p class="msg err">${esc(C.err(e))}</p>`; return; }
   if (!ob.isConnected) return;
   const on = a.sellers.filter(x => x.status === 'on'), date = (id, l, v) => `<div><label for="${id}">${l}</label><input id="${id}" type="date" value="${esc(v)}" required></div>`, time = (id, l, v) => `<div><label for="${id}">${l}</label><input id="${id}" type="time" value="${v.slice(0, 5)}" required></div>`;
   const row = (c, cells) => `<tr>${cells.map((x, i) => `<td data-l="${c[i]}">${x}</td>`).join('')}</tr>`, SC = ['Home','Name','Contact','Hours','Selling',''], PC = ['Home','Name','Phone','Notes','Picked up'];
